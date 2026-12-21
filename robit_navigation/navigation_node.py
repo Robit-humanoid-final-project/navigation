@@ -89,9 +89,9 @@ TUNABLE = {
     'max_back': 0.05,          # 뒷걸음 최대 (m/s)
     'carrot_points': 5,        # 당근: 몇 개 앞 점
     'robot_radius': 0.15,      # 로봇 25 x 17cm를 덮는 원 반지름 (m)
-    'margin': 0.15,            # 추가 여유 (m)
+    'margin': 0.05,            # 추가 여유 (m)
     'center_margin': 0.2,      # RIGHT 진영 금지일 때 로봇 중심이 가운데선에서 떨어져야 하는 거리 (m)
-    'boundary_margin': 0.2,    # 로봇 중심이 필드 선에서 떨어져야 하는 거리 (m), 필드 밖 = 30초 페널티
+    'boundary_margin': 0.0,    # 로봇 중심이 필드 선에서 떨어져야 하는 거리 (m), 필드 밖 = 30초 페널티
     'cone_radius': 0.1,        # 꼬깔 14 x 14cm를 덮는 원 반지름 (m)
     'ball_radius': 0.07,       # 공 반지름 (지름 14cm) (m)
     'replan_period': 1.0,      # 몇 초마다 다시 계획
