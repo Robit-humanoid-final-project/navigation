@@ -26,7 +26,7 @@ Ubuntu 24.04 + ROS2 Jazzy 기준.
 |---|---|---|---|
 | `nav_command` | humanoid_interfaces/NavCommand | 받음 (Taskplanner) | `nav_enable` (false = 멈춤), 목표 `x, y, theta`, `pos_tolerance`, `theta_tolerance` (0 이하면 기본값), `forbid_right_half` (Ready), `avoid_ball` |
 | `world_model` | humanoid_interfaces/WorldModel | 받음 (Localization) | `robot_pose`, `ball_pose`·`ball_detected`, `obstacles` (지금 보이는 꼬깔, 기억해서 씀), `is_localized` (아직 미구현이라 `require_localized: False`) |
-| `teammate_pose` | geometry_msgs/Pose2D | 받음 (UDP, 메시지 미정) | 우리 팀 다른 로봇 위치 |
+| `/Team2Data` | humanoid_interfaces/TeamData | 받음 (UDP) | 우리 팀 다른 로봇 위치 (`robot_x`, `robot_y`). 경기 중(READY/SET/PLAYING)이고 (0, 0)이 아닐 때만 씀 |
 | `nav_clear_cones` | std_msgs/Empty | 받음 (UI) | 꼬깔 기억 지우기 |
 | `nav_feedback` | humanoid_interfaces/NavFeedback | 보냄 (Taskplanner) | `status` 0 대기 / 1 이동 중 / 2 도착 / 3 길 없음·위치 모름, `eta_seconds` 도착 예상 시간 (남은 경로 / 최대 속도, 길 없음 -1) |
 | `master2ik` | humanoid_interfaces/Master2IkMsg | 보냄 (보행) | 보행 명령. 속도를 비율로 바꿈: x_length = (앞 속도 / max_move) x ik_max_x, y·yaw도 같음. flag 1 걷기, 0 멈춤. **nav_enable = true일 때만 보냄** (false면 하나도 안 보냄, 멈추기는 Taskplanner) |
@@ -97,6 +97,10 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
 - 명령 부드럽게(`cmd_smoothing_tau` 0.2초, 0 = 안 씀): 새 명령을 이전 명령과 섞어서 30 → 10 처럼 확 안 떨어짐. 멈춤(앞·옆 0)은 바로 적용
 - 시뮬레이션 (로컬 방향 ±5도 튐): 멀리서 x 평균 25 → 30, 0.1초마다 바뀌는 양 평균 4.0 → 0.3, 도착 시간 20초 → 17초
 
+**목표가 필드 밖일 때** (골대 근처 공 위치가 골라인 밖으로 튄 경우 등)
+- 포기하지 않고 필드 안에서 가장 가까운 곳으로 감 (로봇은 필드 밖으로 안 나감)
+- 거기 도착했는데 목표가 아직 필드 밖이면 `ARRIVED` (갈 수 있는 데까지 왔음 → ta가 align으로 넘어갈 수 있게)
+
 **목표가 꼬깔 범위 안일 때**
 - 꼬깔 위치가 잠깐 흔들려서 목표랑 겹칠 수 있음 → 바로 `BLOCKED` 하지 않고 목표에서 가장 가까운(1m 안) 갈 수 있는 곳으로 계속 감
 - 다시 계획할 때 겹침이 풀렸으면 원래 목표로 감. 가까운 곳까지 왔는데도 계속 막혀 있으면 그때 멈추고 `BLOCKED`
@@ -160,7 +164,7 @@ Localization이 3초에 한 번(3초 평균) 보내면: `min_hits` 1, `forget_ti
 3. **안전 정지**: 다른 로봇이 바로 앞(`stop_dist` 0.45m)에 붙으면 누구든 멈춤
 4. 목표에 다른 로봇이 서 있어서 길이 없으면, 다른 로봇을 빼고 경로를 짬 (곧 비킬 테니까)
 
-다른 로봇 위치(`teammate_pose`)는 UDP 메시지가 정해지면 연결
+다른 로봇 위치는 UDP 노드가 발행하는 `/Team2Data`에서 받음
 
 ## 공 앞으로 가기
 

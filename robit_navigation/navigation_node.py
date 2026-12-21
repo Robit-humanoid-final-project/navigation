@@ -15,7 +15,7 @@
                  obstacles         : 지금 보이는 꼬깔 -> 꼬깔 기억(obstacle_memory)으로 기억해서 씀
                  is_localized      : 아직 Localization에서 구현 안 됨 (항상 false) -> require_localized 가
                                      true일 때만 봄 (위치를 못 믿으면 NO_POSE로 멈춤)
-  teammate_pose  geometry_msgs/Pose2D             우리 팀 다른 로봇 위치 (필드 기준) <- UDP (메시지 미정)
+  /Team2Data     humanoid_interfaces/TeamData     우리 팀 다른 로봇 위치 robot_x, robot_y (필드 기준) <- UDP
   nav_clear_cones std_msgs/Empty                  꼬깔 기억 지우기 (UI 버튼, 위치가 크게 틀렸다가 다시 잡혔을 때)
                  꼬깔처럼 피함. 1초 넘게 안 오면 무시. 양보(yield_to_teammate)·안전 정지 때는 멈춤
 
@@ -49,11 +49,11 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ament_index_python.packages import get_package_share_directory
 from rcl_interfaces.msg import SetParametersResult
-from geometry_msgs.msg import Point, Pose2D, PoseStamped, Twist
+from geometry_msgs.msg import Point, PoseStamped, Twist
 from std_msgs.msg import Empty
 from nav_msgs.msg import Path
 from visualization_msgs.msg import Marker, MarkerArray
-from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, WorldModel
+from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, TeamData, WorldModel
 
 from robit_navigation.astar import GridPlanner
 from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_with_teammate,
@@ -174,6 +174,7 @@ class NavigationNode(Node):
         self.path = None
         self.planned_goal = None   # 마지막으로 계획한 목표 (같은 목표면 지금 쪽 유지)
         self.goal_moved = False    # 목표가 막혀서 가까운 곳으로 바꿔 가는 중
+        self.goal_outside = False  # 목표가 필드 밖이라 필드 안으로 당겨서 가는 중
         self.need_replan = False
         self.last_plan_time = None
         self.last_step_time = None
@@ -188,7 +189,7 @@ class NavigationNode(Node):
         # 받기
         self.create_subscription(NavCommand, 'nav_command', self.on_command, 10)
         self.create_subscription(WorldModel, 'world_model', self.on_world, 10)
-        self.create_subscription(Pose2D, 'teammate_pose', self.on_teammate, 10)
+        self.create_subscription(TeamData, '/Team2Data', self.on_teammate, 10)   # UDP로 받은 다른 로봇 정보
         self.create_subscription(Empty, 'nav_clear_cones', self.on_clear_cones, 10)
         # 보내기
         self.walk_pub = self.create_publisher(Master2IkMsg, 'master2ik', 10)
@@ -334,12 +335,22 @@ class NavigationNode(Node):
         self.get_logger().info('꼬깔 기억 지움')
 
     def on_teammate(self, msg):
-        self.teammate = (msg.x, msg.y)
+        """
+        UDP(/Team2Data)로 받은 우리 팀 다른 로봇 위치 (robot_x, robot_y = 그 로봇 Localization 값, 필드 기준)
+        이럴 때는 안 씀 (다른 로봇이 없는 것으로 봄):
+          - 경기장에 없을 때: main_state 가 READY(1) / SET(2) / PLAYING(3) 이 아님 (INITIAL, FINISHED)
+          - 위치를 아직 못 잡았을 때: (0, 0) 이 오거나 숫자가 아님
+        """
+        x, y = float(msg.robot_x), float(msg.robot_y)
+        if (msg.main_state not in (1, 2, 3) or not (math.isfinite(x) and math.isfinite(y))
+                or (abs(x) < 1e-3 and abs(y) < 1e-3)):
+            return
+        self.teammate = (x, y)
         self.teammate_time = self.get_clock().now()
-        self.teammate_speed.update(msg.x, msg.y, self.teammate_time.nanoseconds * 1e-9)
+        self.teammate_speed.update(x, y, self.teammate_time.nanoseconds * 1e-9)
         # 다른 로봇이 계획할 때보다 15cm 넘게 움직였으면 바로 다시 계획
         if (self.teammate_planned is None
-                or math.hypot(msg.x - self.teammate_planned[0], msg.y - self.teammate_planned[1]) > 0.15):
+                or math.hypot(x - self.teammate_planned[0], y - self.teammate_planned[1]) > 0.15):
             self.need_replan = True
 
     def teammate_now(self):
@@ -365,9 +376,12 @@ class NavigationNode(Node):
                                        ball, self.ball_radius)
         self.planned_goal = self.goal[:2]
         self.goal_moved = self.path is not None and self.planner.goal_moved
+        self.goal_outside = self.path is not None and self.planner.goal_outside
         self.last_plan_time = self.get_clock().now()
         self.need_replan = False
-        if self.goal_moved:
+        if self.goal_outside:
+            self.get_logger().warn('목표가 필드 밖 -> 필드 안에서 가장 가까운 곳으로 감', throttle_duration_sec=5.0)
+        elif self.goal_moved:
             self.get_logger().warn('목표가 꼬깔·공·다른 로봇 범위 안 -> 목표에서 가장 가까운 갈 수 있는 곳으로 감',
                                    throttle_duration_sec=5.0)
         if self.path is None:
@@ -395,11 +409,17 @@ class NavigationNode(Node):
             return
         if self.time_to_replan():
             self.replan()
-        if self.path is None or (self.goal_moved and math.hypot(
-                self.path[-1][0] - self.robot[0], self.path[-1][1] - self.robot[1]) < max(self.default_tol[0], 0.15)):
-            # 갈 길이 없거나, 목표가 막혀서 가장 가까운 곳까지 왔는데 아직 막혀 있으면 멈추고 알린다
-            # (멀리 있을 때 잠깐 겹친 건 BLOCKED 아님: 가까운 곳으로 계속 가다가 다시 계획)
-            self.publish(cmd, 'BLOCKED')
+        if self.path is not None and self.goal_moved and math.hypot(
+                self.path[-1][0] - self.robot[0], self.path[-1][1] - self.robot[1]) < max(self.default_tol[0], 0.15):
+            # 목표 대신 가장 가까운 곳까지 왔는데 원래 목표는 아직 못 가는 곳
+            #   필드 밖 목표: 필드 안에서 갈 수 있는 데까지 왔음 -> ARRIVED (ta가 align으로 넘어갈 수 있게)
+            #   꼬깔 범위 안 목표: 진짜로 못 감 -> BLOCKED
+            # (멀리 있을 때 잠깐 겹치거나 튄 건 해당 없음: 가까운 곳으로 계속 가다가 다시 계획)
+            self.publish(cmd, 'ARRIVED' if self.goal_outside else 'BLOCKED')
+            self.publish_debug(None)
+            return
+        if self.path is None:
+            self.publish(cmd, 'BLOCKED')       # 갈 길이 없으면 멈추고 알린다
             self.publish_debug(None)
             return
 

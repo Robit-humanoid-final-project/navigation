@@ -1,6 +1,6 @@
 """
 실제 로봇에서 실행: 내비게이션 (+ UI)
-  받기: nav_command (Taskplanner 또는 UI), world_model (Localization), teammate_pose (아직 없음)
+  받기: nav_command (Taskplanner 또는 UI), world_model (Localization), /Team2Data (UDP, 다른 로봇 위치)
   보내기: master2ik (보행, nav_enable = true일 때만), nav_feedback (Taskplanner)
   먼저 Localization, 보행(ik_walk) 켜기
 

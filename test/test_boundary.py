@@ -28,7 +28,21 @@ def test_goal_on_line_goes_to_nearest_free():
     path = pl.plan((0.0, 0.0), (4.45, 0.0))
     assert path is not None and pl.goal_moved
     assert pl.is_free_point(*path[-1]) and path[-1][0] < 4.45
-    assert make_planner().plan((0.0, 0.0), (0.0, 3.5)) is None    # 목표가 필드 밖은 못 감
+    pl = make_planner()
+    path = pl.plan((0.0, 0.0), (0.0, 3.5))                       # 목표가 필드 밖
+    assert path is not None and pl.goal_outside                  # 포기하지 않고 필드 안으로 당겨서 감
+    assert abs(path[-1][1]) <= 3.0 + 1e-9                        # 로봇은 필드 밖으로 안 나감
+
+
+def test_goal_behind_goal_line():
+    # 골대 근처 공 위치가 골라인(4.5) 밖으로 튐: 골라인 앞(필드 안)에서 가장 가까운 곳으로 감
+    pl = make_planner()
+    path = pl.plan((2.0, 0.0), (4.7, 0.3))
+    assert path is not None and pl.goal_outside
+    assert path[-1][0] <= 4.5 + 1e-9 and abs(path[-1][1] - 0.3) < 0.15
+    # 필드 안 목표면 표시 안 함
+    pl.plan((2.0, 0.0), (4.0, 0.3))
+    assert not pl.goal_outside
 
 
 def test_start_on_line_can_escape():

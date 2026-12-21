@@ -32,6 +32,7 @@ class GridPlanner:
         self.last_expanded = 0                      # 마지막 탐색에서 확장한 칸 수 (확인용)
         self.prefer, self.prefer_cost = None, 0.0     # 지금 길 근처 칸 (set_prefer)
         self.goal_moved = False                     # 마지막 계획에서 목표가 막혀서 가까운 곳으로 바꿨는지
+        self.goal_outside = False                   # 마지막 계획에서 목표가 필드 밖이라 안으로 당겼는지
 
     # ---------------- 좌표 <-> 칸 번호 ----------------
     def to_cell(self, x, y):
@@ -165,8 +166,14 @@ class GridPlanner:
         # 출발점이 필드 밖이면 (세팅 위치는 라인보다 뒤에 둠) 가장 가까운 필드 안 칸에서 시작
         s = (min(max(s[0], 0), self.nx - 1), min(max(s[1], 0), self.ny - 1))
         self.goal_moved = False
+        self.goal_outside = False
         if not self.inside(*g):
-            return None              # 목표가 필드 밖
+            # 목표가 필드 밖 (골대 근처 공 위치가 로컬/비전 때문에 골라인 밖으로 튄 경우 등)
+            # -> 포기하지 않고 필드 안에서 가장 가까운 칸으로 당김 (로봇은 필드 밖으로 안 나감)
+            g = (min(max(g[0], 0), self.nx - 1), min(max(g[1], 0), self.ny - 1))
+            goal_xy = self.to_point(*g)
+            self.goal_moved = True
+            self.goal_outside = True
         if self.blocked[g[0]][g[1]]:
             # 목표가 꼬깔 범위 안 (꼬깔 위치가 잠깐 흔들려서 겹친 것일 수도 있음)
             # -> 바로 포기하지 않고 목표에서 가장 가까운 갈 수 있는 칸으로 감
