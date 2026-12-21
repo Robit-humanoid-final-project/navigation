@@ -88,6 +88,10 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
 | 목표 0.3m(`near_dist`) 안 | 마지막 방향을 보면서 옆걸음(`max_side_near` 0.15)·작은 뒷걸음(`max_back` 0.05)으로 맞춤 |
 | 위치 도착 | 제자리에서 마지막 방향 맞추기 → ARRIVED |
 
+**보행 값 변화율 제한** (`walk_rate_xy` 10, `walk_rate_yaw` 4)
+- 보행은 값이 갑자기 바뀌면 불안정 → master2ik 보내기 직전에 1초에 x, y는 10, yaw는 4까지만 바뀌게 자름 (0.1초마다 1, 0.4)
+- 멈춤(0)은 바로 적용. nav_enable false였다가 다시 걸으면 0부터 올라감. 0 = 제한 없음
+
 **앞 속도 안 출렁이게** (Bit-Bots `controller.py` 참고)
 - 경로 따라갈 때 앞 속도는 **목표까지 남은 경로 길이** × Kp 이동으로 정함 → 멀리 있으면 계속 최대(보행 x 30)
 - 정면에서 `slow_down_deg`(10도) 안으로 틀어진 건 앞 속도를 안 줄임 → 로컬 방향이 몇 도씩 튀어도 x 일정. 10도부터 줄여서 30도에서 0 (제자리 회전)

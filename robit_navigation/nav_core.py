@@ -161,6 +161,26 @@ def to_walk(front, left, turn, max_move, max_side, max_turn, ik_max_x, ik_max_y,
     return x, y, yaw, flag
 
 
+def limit_walk(last, target, rates, dt):
+    """
+    보행 값 변화율 제한: 보행은 값이 갑자기 바뀌면 불안정하니까 1초에 rates 만큼만 바뀌게
+      last: 지난번 보낸 (x, y, yaw), target: 이번에 보내려는 (x, y, yaw)
+      rates: 1초에 바뀔 수 있는 최대 (x, y, yaw), 0 이하면 제한 없음
+    0으로 가는 건(멈춤) 바로 적용 (꼬깔 앞에서 서야 할 때 늦으면 안 되니까)
+    반환: (x, y, yaw, flag)
+    """
+    out = []
+    for t, l, r in zip(target, last, rates):
+        if t == 0.0 or r <= 0.0:
+            out.append(t)
+        else:
+            step = r * max(dt, 0.0)
+            out.append(round(l + max(-step, min(step, t - l)), 3))
+    x, y, yaw = out
+    flag = 1.0 if (x != 0.0 or y != 0.0 or yaw != 0.0) else 0.0
+    return x, y, yaw, flag
+
+
 def read_walking_parm(path):
     """
     보행 담당이 만든 walking_parm.yaml 에서 내비용 보행 최대값 읽기

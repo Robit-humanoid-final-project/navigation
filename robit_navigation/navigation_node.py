@@ -58,7 +58,8 @@ from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, TeamD
 from robit_navigation.astar import GridPlanner
 from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_with_teammate,
                                       should_yield, too_close)
-from robit_navigation.nav_core import CmdSmoother, ControllerParams, PathFollower, path_remaining, read_walking_parm, to_walk
+from robit_navigation.nav_core import (CmdSmoother, ControllerParams, PathFollower, limit_walk, path_remaining,
+                                     read_walking_parm, to_walk)
 from robit_navigation.obstacle_memory import ObstacleMemory, ObstacleMemoryParams
 
 FRAME = 'map'
@@ -107,6 +108,9 @@ TUNABLE = {
     'ik_max_x': 30.0,          # 앞 속도가 max_move 일 때 x_length       (yaml Nav_test_X)
     'ik_max_y': 10.0,          # 옆 속도가 max_side_near 일 때 y_length  (yaml Nav_test_side_L)
     'ik_max_yaw': 5.0,         # 회전 속도가 max_turn 일 때 yaw          (yaml Nav_test_Yaw_L)
+    # 보행 값 변화율 제한 (보행이 갑자기 바뀌는 값에 약함): 1초에 이만큼만 바뀜, 멈춤(0)은 바로. 0 = 제한 없음
+    'walk_rate_xy': 10.0,      # x_length, y_length 가 1초에 바뀔 수 있는 최대
+    'walk_rate_yaw': 4.0,      # yaw 가 1초에 바뀔 수 있는 최대
 }
 # 시작할 때만 읽는 값
 STARTUP_ONLY = {
@@ -175,6 +179,8 @@ class NavigationNode(Node):
         self.planned_goal = None   # 마지막으로 계획한 목표 (같은 목표면 지금 쪽 유지)
         self.goal_moved = False    # 목표가 막혀서 가까운 곳으로 바꿔 가는 중
         self.goal_outside = False  # 목표가 필드 밖이라 필드 안으로 당겨서 가는 중
+        self.last_walk = (0.0, 0.0, 0.0)   # 지난번 보행으로 보낸 (x, y, yaw) (변화율 제한용)
+        self.last_walk_time = None
         self.need_replan = False
         self.last_plan_time = None
         self.last_step_time = None
@@ -247,6 +253,7 @@ class NavigationNode(Node):
         self.yield_dist = p('yield_dist')
         self.stop_dist = p('stop_dist')
         self.ik_max = (p('ik_max_x'), p('ik_max_y'), p('ik_max_yaw'))
+        self.walk_rate = (p('walk_rate_xy'), p('walk_rate_xy'), p('walk_rate_yaw'))
         self.obstacles = [(x, y, self.cone_radius) for x, y, _ in self.obstacles]
         self.default_tol = (cp.tol_dist, cp.tol_yaw)
         self.follower = PathFollower(cp, int(self.get_parameter('carrot_points').value),
@@ -460,9 +467,16 @@ class NavigationNode(Node):
             self.smoother.reset()       # 멈췄다가 다시 걸을 때는 0부터 부드럽게
         if self.nav_enable and self.goal is not None:
             fp = self.follower.p
-            x, y, yaw, flag = to_walk(cmd.linear.x, cmd.linear.y, cmd.angular.z,
-                                      fp.max_move, fp.max_side_near, fp.max_turn, *self.ik_max)
+            x, y, yaw, _ = to_walk(cmd.linear.x, cmd.linear.y, cmd.angular.z,
+                                   fp.max_move, fp.max_side_near, fp.max_turn, *self.ik_max)
+            # 변화율 제한: 지난번 보낸 값에서 1초에 walk_rate 만큼만 바뀜 (멈춤은 바로)
+            now = self.get_clock().now().nanoseconds * 1e-9
+            dt = min(now - self.last_walk_time, 0.5) if self.last_walk_time is not None else 0.0
+            x, y, yaw, flag = limit_walk(self.last_walk, (x, y, yaw), self.walk_rate, dt)
+            self.last_walk, self.last_walk_time = (x, y, yaw), now
             self.walk_pub.publish(Master2IkMsg(x_length=x, y_length=y, yaw=yaw, flag=flag))
+        else:
+            self.last_walk, self.last_walk_time = (0.0, 0.0, 0.0), None   # 다시 걸을 때 0부터 올라가게
         # 도착 예상 시간: 가는 중(기다리는 중 포함)이면 남은 경로 길이 / 최대 앞걸음 속도
         #                  도착 0, 대기 0, 길 없음·위치 모름 -1
         if status in ('MOVING', 'WAITING'):

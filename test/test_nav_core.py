@@ -179,3 +179,22 @@ def test_cones_every_3_seconds():
     for k in range(100, 160):
         mem.update_field((0.0, 0.0, 0.0), [], 0.1 * k)
     assert mem.confirmed() == []
+
+
+def test_limit_walk():
+    # 보행 값 변화율 제한: x, y 1초에 10, yaw 1초에 4 (0.1초마다 1, 0.4), 멈춤은 바로
+    from robit_navigation.nav_core import limit_walk
+    rates, last, xs = (10.0, 10.0, 4.0), (0.0, 0.0, 0.0), []
+    for _ in range(35):                                         # 3.5초 동안 x 30, yaw 5 를 보내려 함
+        x, y, yaw, flag = limit_walk(last, (30.0, 0.0, 5.0), rates, 0.1)
+        last = (x, y, yaw)
+        xs.append(x)
+    assert xs[0] == 1.0 and xs[9] == 10.0 and xs[29] == 30.0    # 0.1초 1, 1초 10, 3초 30
+    assert all(b - a <= 1.0 + 1e-9 for a, b in zip(xs, xs[1:]))   # 한 번에 1 넘게 안 바뀜
+    assert last[2] == 5.0 and flag == 1.0
+    # 멈춤(0)은 바로
+    assert limit_walk(last, (0.0, 0.0, 0.0), rates, 0.1) == (0.0, 0.0, 0.0, 0.0)
+    # 줄일 때도 천천히 (30 -> 10 이면 0.1초에 29)
+    assert limit_walk((30.0, 0.0, 0.0), (10.0, 0.0, 0.0), rates, 0.1)[0] == 29.0
+    # 제한 0 = 바로
+    assert limit_walk((0.0, 0.0, 0.0), (30.0, 0.0, 5.0), (0.0, 0.0, 0.0), 0.1)[:3] == (30.0, 0.0, 5.0)
