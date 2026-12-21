@@ -14,7 +14,7 @@ Ubuntu 24.04 + ROS2 Jazzy 기준.
 | `robit_navigation/teammate.py` | ✅ | 우리 팀 다른 로봇 피하기: 움직이는 꼬깔 취급, 양보, 안전 정지 |
 | `robit_navigation/obstacle_memory.py` | ✅ | world_model 꼬깔(필드 기준) 기억, 유령 꼬깔 지우기 |
 | `robit_navigation/navigation_node.py` | ✅ | ROS2 노드: 위치·목표·꼬깔 받기 → 경로 계획 → 보행 명령·상태 보내기 |
-| `robit_navigation/nav_gui_node.py` | ❌ 확인용 | Navigation UI (Localization UI와 같은 배치): 필드 보기, 목표 주기, 튜닝 |
+| `robit_navigation/nav_gui_node.py` | ❌ 확인용 | Navigation UI (보기 전용): 필드, 로봇 기준 화면, 기록 |
 | `launch/robot.launch.py` | | 실제 로봇에서 내비게이션 + UI 실행 |
 | `resource/field_map.png` | | UI 필드 그림 (Localization 맵) |
 | `config/walking_parm.yaml` | | 보행 담당 yaml (내비는 Nav_test 값을 보행 최대값으로 씀) |
@@ -27,7 +27,7 @@ Ubuntu 24.04 + ROS2 Jazzy 기준.
 | `nav_command` | humanoid_interfaces/NavCommand | 받음 (Taskplanner) | `nav_enable` (false = 멈춤), 목표 `x, y, theta`, `pos_tolerance`, `theta_tolerance` (0 이하면 기본값), `forbid_right_half` (Ready), `avoid_ball` |
 | `world_model` | humanoid_interfaces/WorldModel | 받음 (Localization) | `robot_pose`, `ball_pose`·`ball_detected`, `obstacles` (지금 보이는 꼬깔, 기억해서 씀), `is_localized` (아직 미구현이라 `require_localized: False`) |
 | `/Team2Data` | humanoid_interfaces/TeamData | 받음 (UDP) | 우리 팀 다른 로봇 위치 (`robot_x`, `robot_y`). 경기 중(READY/SET/PLAYING)이고 (0, 0)이 아닐 때만 씀 |
-| `nav_clear_cones` | std_msgs/Empty | 받음 (UI) | 꼬깔 기억 지우기 |
+| `nav_clear_cones` | std_msgs/Empty | 받음 | 꼬깔 기억 지우기 (`ros2 topic pub --once /nav_clear_cones std_msgs/msg/Empty`) |
 | `nav_feedback` | humanoid_interfaces/NavFeedback | 보냄 (Taskplanner) | `status` 0 대기 / 1 이동 중 / 2 도착 / 3 길 없음·위치 모름, `eta_seconds` 도착 예상 시간 (남은 경로 / 최대 속도, 길 없음 -1) |
 | `master2ik` | humanoid_interfaces/Master2IkMsg | 보냄 (보행) | 보행 명령. 속도를 비율로 바꿈: x_length = (앞 속도 / max_move) x ik_max_x, y·yaw도 같음. flag 1 걷기, 0 멈춤. **nav_enable = true일 때만 보냄** (false면 하나도 안 보냄, 멈추기는 Taskplanner) |
 | `nav_path` | nav_msgs/Path | 보냄 | A-star 경로 (UI 표시용) |
@@ -57,7 +57,7 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
 ```
 
 - 토픽 이름이 팀 코드와 같음: `nav_command`, `world_model`, `nav_feedback`, `master2ik`
-- **Taskplanner와 같이 돌릴 때는 UI 버튼을 누르지 말기** (UI도 `nav_command`를 보내서 명령이 섞임)
+- UI는 보기 전용이라 아무것도 안 보냄 (목표는 Taskplanner가 보냄)
 - 내비게이션은 `nav_enable = false`면 보행 명령을 안 보냄 (팀 약속). UI 없이 멈출 때는 보행에 직접:
   `ros2 topic pub --once master2ik humanoid_interfaces/msg/Master2IkMsg "{flag: 0.0}"`
 - **보행 값**: 시작할 때 `config/walking_parm.yaml`(보행 담당 파일, github walking_parm 복사본)에서 `Nav_test_X`, `Nav_test_side_L`, `Nav_test_Yaw_L`을 읽어 `ik_max_x`, `ik_max_y`, `ik_max_yaw`로 씀
@@ -66,19 +66,16 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
   - 다른 파일을 쓰려면 `walking_parm_file` 파라미터로 경로 지정
 - 방향이 반대면 `ik_max_x`, `ik_max_y`, `ik_max_yaw`를 음수로 (`ros2 param set /navigation_node ik_max_x -30.0`)
 
-## Navigation UI
+## Navigation UI (보기 전용)
 
 | 위치 | 내용 |
 |---|---|
-| 왼쪽 위 | 필드 (Localization 맵 그림): 로봇, 꼬깔, 공, 경로, 위험 범위, 목표 |
+| 왼쪽 | 필드 (Localization 맵 그림): 로봇, 꼬깔, 공, 다른 로봇, 경로, 위험 범위, 목표. 왼쪽 위에 로봇 이름 |
 | 오른쪽 위 | 로봇 기준 화면 (로봇이 보는 방향 = 위), 상태, 보행으로 나가는 값 (x, y, yaw, flag), 도착 예상 |
-| 왼쪽 아래 | Ready / Playing, Goal 입력 + Go, Stop, Ready 위치, 공 앞 거리 + 공 앞으로, 꼬깔 기억 지우기 |
-| 오른쪽 아래 | 튜닝 탭 (PID, Path): 값 넣고 Apply, Read = 지금 값 읽기 / Text = 기록 |
+| 오른쪽 아래 | 기록 (상태 바뀐 것) |
 
-- 필드 위 마우스: 왼쪽 클릭 = 목표 (가던 방향 그대로 바라봄), 왼쪽 끌기 = 목표 + 바라볼 방향
-- 게임 상태: **Ready** / **Playing** 버튼 (켜진 쪽이 색으로 보이고 필드 왼쪽 위에도 표시). 처음 켜면 Playing이라 바로 목표를 줄 수 있음
-- **Stop, UI 닫기 = 로봇 멈춤** (nav_enable = false + UI가 보행 멈춤 master2ik flag 0을 직접 보냄)
-- 공 피하기는 항상 켬 (끄고 켜는 건 Taskplanner가 `NavCommand.avoid_ball`로)
+- 버튼 없음, 아무것도 안 보냄 (목표는 Taskplanner가 보내니까 명령이 섞이지 않게). 닫아도 로봇에 영향 없음
+- 튜닝: `navigation_node.py` 기본값을 바꾸고 다시 켜기, 또는 `ros2 param set /navigation_node <이름> <값>`
 
 ## 앞걸음 위주로 걷기
 
@@ -131,7 +128,7 @@ Localization(`world_model`)은 지금 카메라에 보이는 꼬깔만 필드 �
 4. 카메라에 보여야 할 곳인데 `forget_time`초 동안 안 들어오면 지움 (카메라 시야 `view_angle_deg`, `view_range`는 실제 카메라와 맞추기)
 5. 카메라 밖이어도 `max_unseen_time`초(기본 10초) 동안 다시 안 보이면 지움 (유령 꼬깔 방지)
 6. 필드 밖에 보인 꼬깔은 버림
-7. UI **꼬깔 기억 지우기** 버튼: 한 번에 지우기 (내 위치가 크게 틀렸다가 다시 잡혔을 때)
+7. 한 번에 지우기: `ros2 topic pub --once /nav_clear_cones std_msgs/msg/Empty` (내 위치가 크게 틀렸다가 다시 잡혔을 때)
 
 **기본값** (Localization이 꼬깔을 매 프레임 보낼 때): `min_hits` 2, `forget_time` 2초, `cone_smoothing` 0.3
 Localization이 3초에 한 번(3초 평균) 보내면: `min_hits` 1, `forget_time` 4초, `cone_smoothing` 1.0 → 받으면 바로 인정하고 다음 값이 올 때까지 그대로 유지
@@ -154,8 +151,7 @@ Localization이 3초에 한 번(3초 평균) 보내면: `min_hits` 1, `forget_ti
 - 로봇 중심이 가운데선에서 `center_margin`(기본 0.2m) 왼쪽까지만 다님 (몸 반지름 0.15m → 5cm 여유)
 - RIGHT 진영 목표는 `BLOCKED`, 이미 RIGHT 진영에 있으면 왼쪽으로 빠져나옴
 - Playing이 되면 false로 보내서 제한을 풂
-- UI: **Ready** 버튼 = RIGHT 진영 금지 + Ready 위치로 감, 도착하면 Text에 **준비 완료**. 켜지면 다닐 수 있는 범위가 빨간 테두리
-- Ready 위치는 UI의 "Ready 위치" 줄에서 바꿈 (LEFT 진영이면 자유, 기본 robot1 (-0.8, -1.2), robot2 (-0.8, 1.2))
+- Ready 위치는 Taskplanner `tp.yaml`의 `ready_target_robot1/2`
 
 ## 로봇 2대 서로 피하기
 
@@ -171,7 +167,6 @@ Localization이 3초에 한 번(3초 평균) 보내면: `min_hits` 1, `forget_ti
 - 공은 꼬깔처럼 장애물로 피함 (공 주변 0.37m 안으로 안 들어감 = 공을 안 밀음). 목표가 그 안이면 공 범위 바로 바깥까지 가서 `BLOCKED`
 - 내비게이션은 **공 앞**(공에서 찰 방향 반대로 "공 앞 거리" 뒤, 찰 방향 바라보기)까지만 데려감
 - 그 안쪽 킥 정렬은 **Taskplanner**가 맡음 (그동안 `nav_enable = false`로 내비게이션을 멈춤)
-- UI: **공 앞 거리**(기본 0.5m) + **공 앞으로** 버튼 = 상대 골대 쪽을 보고 공 앞에 섬
 
 ## PID 제어
 
@@ -195,7 +190,7 @@ ros2 param set /navigation_node tol_yaw_deg 10.0
 ros2 param list /navigation_node
 ```
 
-- 실행 중 변경 가능: PID, 속도, 허용 오차, 도착 래치(`arrive_latch`), 크기·여유, 걷는 방식, 다른 로봇 피하기, ik_max_x/y/yaw (UI 탭에 있는 값 포함)
+- 실행 중 변경 가능: PID, 속도, 허용 오차, 도착 래치(`arrive_latch`), 크기·여유, 걷는 방식, 다른 로봇 피하기, ik_max_x/y/yaw
 - 시작할 때만: rate, field_length, field_width, grid_resolution, view_angle_deg, view_range, merge_dist, min_hits, forget_time, cone_smoothing, max_unseen_time
 - 잘못된 값(음수 등)은 거부됨. 껐다 켜면 navigation_node.py 기본값으로 돌아감
 
