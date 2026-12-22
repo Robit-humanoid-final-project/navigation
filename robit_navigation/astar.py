@@ -237,13 +237,10 @@ class GridPlanner:
                 if not self.inside(*nb) or nb in closed:
                     continue
                 if self.out_cell[nb[0]][nb[1]]:
-                    # 필드 밖 칸은 이럴 때만 들어감 (스스로 필드 밖으로 돌아가는 길은 안 만듦)
-                    #   - 목표가 필드 밖이고, 목표 근처(outside_near)일 때
-                    #   - 로봇이 이미 필드 밖이면: 필드 쪽으로 들어오는 칸
+                    # 필드 밖 칸은 목표가 필드 밖이고, 목표 근처(outside_near)일 때만 들어감
+                    # (스스로 필드 밖으로 돌아가는 길은 안 만듦)
                     near_goal = goal_out and math.hypot(nb[0] - g[0], nb[1] - g[1]) * self.res <= self.outside_near
-                    coming_in = (self.out_cell[cur[0]][cur[1]] and
-                                 self.edge_distance(*self.to_point(*nb)) > self.edge_distance(*self.to_point(*cur)))
-                    if not (near_goal or coming_in):
+                    if not near_goal:
                         continue
                 cur_blocked = self.blocked[cur[0]][cur[1]]
                 if self.blocked[nb[0]][nb[1]]:

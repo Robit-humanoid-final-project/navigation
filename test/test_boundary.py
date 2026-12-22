@@ -162,12 +162,3 @@ def test_path_stays_inside_with_allow():
     path = pl.plan((-3.0, -2.9), (3.0, -3.2))
     assert path is not None and path[-1] == (3.0, -3.2)
     assert all(pl.edge_distance(x, y) >= -1e-9 for x, y in path if math.hypot(x - 3.0, y + 3.2) > 0.5 + 1e-9)
-
-
-def test_start_outside_within_allow():
-    # 로봇이 이미 선 밖(허용 범위 안)에 있어도 그대로 계획해서 감
-    pl = make_allow_planner()
-    path = pl.plan((4.7, 0.0), (3.0, 0.0))
-    assert path is not None and path[0] == (4.7, 0.0)
-    assert all(pl.edge_distance(x, y) >= -1e-9 for x, y in path[1:] if x < 4.5)   # 들어온 뒤로는 안 나감
-    assert all(path[k + 1][0] <= path[k][0] + 1e-9 for k in range(len(path) - 1) if path[k][0] > 4.5)
