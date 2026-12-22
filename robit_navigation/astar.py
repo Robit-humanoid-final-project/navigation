@@ -7,7 +7,8 @@
   1. 필드를 격자(바둑판)로 나눈다
   2. 꼬깔을 '꼬깔 반지름 + 로봇 반지름 + 여유'만큼 부풀려서 그 안의 칸을 막는다
      필드 선 안쪽 boundary_margin 띠도 막는다 (0이면 안 막음)
-     필드 밖 outside_allow 까지는 갈 수 있음 (막지 않고 비용만 비싸게 = 자체 페널티)
+     필드 밖은 목표가 필드 밖일 때만, 목표 근처(outside_near)에서만 나감 (outside_allow 까지)
+     스스로 필드 밖으로 돌아가는 길은 안 만듦. 나갈 때도 비용을 비싸게 해서 최대한 늦게 나감 (자체 페널티)
      max_x 를 정하면 그보다 오른쪽도 막는다 (Ready 때 RIGHT 진영에 들어가면 실패)
   3. A-star로 출발 칸 -> 목표 칸 최단 경로를 찾는다 (f = g + h)
   4. 칸 번호를 다시 필드 좌표 점 목록으로 바꿔서 돌려준다
@@ -23,6 +24,7 @@ class GridPlanner:
         self.field = (x_min, x_max, y_min, y_max)   # 필드 선 (m)
         self.outside_allow = outside_allow          # 필드 선 밖으로 갈 수 있는 거리 (m), 0 = 못 나감
         self.outside_cost = outside_cost            # 필드 밖 칸 지나가는 추가 비용 (배), 0 = 안 씀
+        self.outside_near = 0.5                     # 목표가 필드 밖일 때 목표에서 이 거리(m) 안에서만 필드 밖으로 나감
         # 지도(격자)는 필드보다 outside_allow 만큼 넓게
         x_min, x_max = x_min - outside_allow, x_max + outside_allow
         y_min, y_max = y_min - outside_allow, y_max + outside_allow
@@ -156,13 +158,14 @@ class GridPlanner:
                         self.prefer.add((i, j))
 
     # ---------------- A-star ----------------
-    def nearest_free(self, cell, max_dist=1.0):
-        """cell 에서 max_dist(m) 안의 갈 수 있는 칸 중 가장 가까운 칸 (없으면 None)"""
+    def nearest_free(self, cell, max_dist=1.0, allow_out=False):
+        """cell 에서 max_dist(m) 안의 갈 수 있는 칸 중 가장 가까운 칸 (없으면 None)
+        allow_out = False 면 필드 밖 칸은 안 고름"""
         k = int(math.ceil(max_dist / self.res))
         best, best_d = None, max_dist + 1e-9
         for i in range(cell[0] - k, cell[0] + k + 1):
             for j in range(cell[1] - k, cell[1] + k + 1):
-                if self.inside(i, j) and not self.blocked[i][j]:
+                if self.inside(i, j) and not self.blocked[i][j] and (allow_out or not self.out_cell[i][j]):
                     d = math.hypot(i - cell[0], j - cell[1]) * self.res
                     if d < best_d:
                         best, best_d = (i, j), d
@@ -188,10 +191,11 @@ class GridPlanner:
             goal_xy = self.to_point(*g)
             self.goal_moved = True
             self.goal_outside = True
+        goal_out = self.out_cell[g[0]][g[1]]       # 목표가 필드 밖 (허용 범위 안)
         if self.blocked[g[0]][g[1]]:
             # 목표가 꼬깔 범위 안 (꼬깔 위치가 잠깐 흔들려서 겹친 것일 수도 있음)
             # -> 바로 포기하지 않고 목표에서 가장 가까운 갈 수 있는 칸으로 감
-            g = self.nearest_free(g)
+            g = self.nearest_free(g, allow_out=goal_out)
             if g is None:
                 return None          # 근처에 갈 수 있는 곳이 없음
             goal_xy = self.to_point(*g)
@@ -233,6 +237,15 @@ class GridPlanner:
                 nb = (cur[0] + di, cur[1] + dj)
                 if not self.inside(*nb) or nb in closed:
                     continue
+                if self.out_cell[nb[0]][nb[1]]:
+                    # 필드 밖 칸은 이럴 때만 들어감 (스스로 필드 밖으로 돌아가는 길은 안 만듦)
+                    #   - 목표가 필드 밖이고, 목표 근처(outside_near)일 때
+                    #   - 로봇이 이미 필드 밖이면: 필드 쪽으로 들어오는 칸
+                    near_goal = goal_out and math.hypot(nb[0] - g[0], nb[1] - g[1]) * self.res <= self.outside_near
+                    coming_in = (self.out_cell[cur[0]][cur[1]] and
+                                 self.edge_distance(*self.to_point(*nb)) > self.edge_distance(*self.to_point(*cur)))
+                    if not (near_goal or coming_in):
+                        continue
                 cur_blocked = self.blocked[cur[0]][cur[1]]
                 if self.blocked[nb[0]][nb[1]]:
                     # 안전한 칸에서 막힌 칸으로는 못 들어감

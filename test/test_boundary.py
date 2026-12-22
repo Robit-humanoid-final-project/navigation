@@ -154,6 +154,15 @@ def test_outside_cost_keeps_path_inside():
     pl = make_allow_planner()
     path = pl.plan((-3.0, -2.9), (3.0, -2.9))
     assert path is not None and all(pl.edge_distance(x, y) >= -1e-9 for x, y in path)
+    # 필드 안 길이 꼬깔 때문에 돌아가야 해도 필드 밖으로 돌아가지 않음 (스스로 나가지 않음)
+    pl.set_obstacles([(0.0, -2.75, 0.1)])
+    path = pl.plan((-3.0, -2.9), (3.0, -2.9))
+    assert path is not None and all(pl.edge_distance(x, y) >= -1e-9 for x, y in path)
+    # 목표가 필드 밖이어도 목표 근처(0.5m)에서만 나감
+    pl.set_obstacles([])
+    path = pl.plan((-3.0, -2.9), (3.0, -3.2))
+    assert path is not None and path[-1] == (3.0, -3.2)
+    assert all(pl.edge_distance(x, y) >= -1e-9 for x, y in path if math.hypot(x - 3.0, y + 3.2) > 0.5 + 1e-9)
 
 
 def test_start_outside_within_allow():
@@ -161,3 +170,5 @@ def test_start_outside_within_allow():
     pl = make_allow_planner()
     path = pl.plan((4.7, 0.0), (3.0, 0.0))
     assert path is not None and path[0] == (4.7, 0.0)
+    assert all(pl.edge_distance(x, y) >= -1e-9 for x, y in path[1:] if x < 4.5)   # 들어온 뒤로는 안 나감
+    assert all(path[k + 1][0] <= path[k][0] + 1e-9 for k in range(len(path) - 1) if path[k][0] > 4.5)
