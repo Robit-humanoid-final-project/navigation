@@ -135,7 +135,7 @@ class FieldView(QWidget):
     def __init__(self, node):
         super().__init__()
         self.node = node
-        self.setMinimumSize(550, 400)
+        self.setMinimumSize(360, 240)
         self.map_img = load_field_map()
 
     # 필드 m <-> 화면 픽셀
@@ -283,7 +283,7 @@ class RobotView(QWidget):
     def __init__(self, node):
         super().__init__()
         self.node = node
-        self.setMinimumSize(380, 300)
+        self.setMinimumSize(240, 180)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -390,7 +390,7 @@ class MainWindow(QMainWindow):
         body = QWidget()
         body.setLayout(root)
         self.setCentralWidget(body)
-        self.resize(1500, 880)
+        self.resize(960, 560)           # 처음 창 크기 (가로, 세로 px)
 
         self.redraw = QTimer(self)
         self.redraw.timeout.connect(self.refresh)
