@@ -8,7 +8,7 @@
   2. 꼬깔을 '꼬깔 반지름 + 로봇 반지름 + 여유'만큼 부풀려서 그 안의 칸을 막는다
      필드 선 안쪽 boundary_margin 띠도 막는다 (0이면 안 막음)
      필드 밖은 목표가 필드 밖일 때만, 목표 근처(outside_near)에서만 나감 (outside_allow 까지)
-     스스로 필드 밖으로 돌아가는 길은 안 만듦. 나갈 때도 비용을 비싸게 해서 최대한 늦게 나감 (자체 페널티)
+     스스로 필드 밖으로 돌아가는 길은 안 만듦
      max_x 를 정하면 그보다 오른쪽도 막는다 (Ready 때 RIGHT 진영에 들어가면 실패)
   3. A-star로 출발 칸 -> 목표 칸 최단 경로를 찾는다 (f = g + h)
   4. 칸 번호를 다시 필드 좌표 점 목록으로 바꿔서 돌려준다
@@ -20,10 +20,9 @@ import math
 class GridPlanner:
     def __init__(self, x_min, x_max, y_min, y_max, resolution=0.1,
                  robot_radius=0.2, margin=0.15, boundary_margin=0.0,
-                 outside_allow=0.0, outside_cost=0.0):
+                 outside_allow=0.0):
         self.field = (x_min, x_max, y_min, y_max)   # 필드 선 (m)
         self.outside_allow = outside_allow          # 필드 선 밖으로 갈 수 있는 거리 (m), 0 = 못 나감
-        self.outside_cost = outside_cost            # 필드 밖 칸 지나가는 추가 비용 (배), 0 = 안 씀
         self.outside_near = 0.5                     # 목표가 필드 밖일 때 목표에서 이 거리(m) 안에서만 필드 밖으로 나감
         # 지도(격자)는 필드보다 outside_allow 만큼 넓게
         x_min, x_max = x_min - outside_allow, x_max + outside_allow
@@ -43,7 +42,7 @@ class GridPlanner:
         self.prefer, self.prefer_cost = None, 0.0     # 지금 길 근처 칸 (set_prefer)
         self.goal_moved = False                     # 마지막 계획에서 목표가 막혀서 가까운 곳으로 바꿨는지
         self.goal_outside = False                   # 마지막 계획에서 목표가 허용 범위 밖이라 안으로 당겼는지
-        # 필드 선 밖 칸 (자체 페널티 칸)
+        # 필드 선 밖 칸
         self.out_cell = [[self.edge_distance(*self.to_point(i, j)) < -1e-9 for j in range(self.ny)]
                          for i in range(self.nx)]
 
@@ -262,8 +261,6 @@ class GridPlanner:
                 new_g = g_cost[cur] + cost * self.res
                 if self.prefer is not None and nb not in self.prefer:
                     new_g += cost * self.res * self.prefer_cost     # 지금 길에서 벗어난 칸 = 비쌈
-                if self.outside_cost > 0.0 and self.out_cell[nb[0]][nb[1]]:
-                    new_g += cost * self.res * self.outside_cost    # 필드 밖 칸 = 비쌈 (자체 페널티)
                 if new_g < g_cost.get(nb, float('inf')):
                     g_cost[nb] = new_g
                     parent[nb] = cur

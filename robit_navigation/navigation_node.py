@@ -94,7 +94,6 @@ TUNABLE = {
     'center_margin': 0.2,      # RIGHT 진영 금지일 때 로봇 중심이 가운데선에서 떨어져야 하는 거리 (m)
     'boundary_margin': 0.0,    # 로봇 중심이 필드 선에서 떨어져야 하는 거리 (m), 0 = 안 막음
     'outside_allow': 0.3,      # 필드 선 밖으로 나가도 되는 거리 (m). 목표가 필드 밖일 때 목표 근처에서만 나감 (골라인 근처 공 튐)
-    'outside_cost': 2.0,       # 필드 밖 칸 추가 비용 (배) = 자체 페널티. 클수록 필드 밖으로 덜 나감, 0 = 안 씀
     'cone_radius': 0.1,        # 꼬깔 14 x 14cm를 덮는 원 반지름 (m)
     'ball_radius': 0.07,       # 공 반지름 (지름 14cm) (m)
     'replan_period': 1.0,      # 몇 초마다 다시 계획
@@ -265,7 +264,7 @@ class NavigationNode(Node):
         self.planner = GridPlanner(-hl, hl, -hw, hw, resolution=self.res,
                                    robot_radius=p('robot_radius'), margin=p('margin'),
                                    boundary_margin=p('boundary_margin'),
-                                   outside_allow=p('outside_allow'), outside_cost=p('outside_cost'))
+                                   outside_allow=p('outside_allow'))
         self.planner.set_max_x(-p('center_margin') if self.left_only else None)
 
     def set_tolerance(self, dist, yaw):
@@ -430,6 +429,11 @@ class NavigationNode(Node):
             self.publish_debug(None)
             return
         if self.path is None:
+            if self.planner.edge_distance(self.robot[0], self.robot[1]) < 0.0:
+                # 로봇이 경기장 밖으로 판단됨 (로컬 튐 등): BLOCKED는 보내지만 멈추지 않고 목표 쪽으로 직선으로 걸음
+                # (꼬깔은 무시, 패널티는 gc에서 줌)
+                self.walk_straight(cmd)
+                return
             self.publish(cmd, 'BLOCKED')       # 갈 길이 없으면 멈추고 알린다
             self.publish_debug(None)
             return
@@ -463,11 +467,29 @@ class NavigationNode(Node):
         self.publish(cmd, 'ARRIVED' if c.arrived else 'MOVING')
         self.publish_debug(None if c.arrived else c.carrot)
 
-    def publish(self, cmd, status):
+    def walk_straight(self, cmd):
+        """경로 없이 목표 쪽으로 직선으로 걷기 (경기장 밖으로 판단됐을 때). 상태는 BLOCKED (도착하면 ARRIVED)"""
+        t = self.get_clock().now()
+        dt = (t - self.last_step_time).nanoseconds * 1e-9 if self.last_step_time else 0.0
+        if dt <= 0.0 or dt > 0.5:
+            dt = 1.0 / self.rate
+        self.last_step_time = t
+        self.follower.on_carrot = True      # 다시 경로가 생기면 따라가기를 처음부터
+        c = self.follower.final.step(self.robot, self.goal, dt)
+        if c.arrived:
+            self.smoother.reset()
+            self.publish(cmd, 'ARRIVED')
+        else:
+            cmd.linear.x, cmd.linear.y, cmd.angular.z = self.smoother.step(c.front, c.left, c.turn, dt)
+            self.remain = c.remain
+            self.publish(cmd, 'BLOCKED', walking=True)
+        self.publish_debug(None)
+
+    def publish(self, cmd, status, walking=False):
         # 팀 약속 (NavCommand.nav_enable: "True일 때만 Walk"):
         #   목표가 있을 때(nav_enable = true)만 master2ik를 보냄. false면 하나도 안 보냄 (멈추는 건 Taskplanner가 보냄)
         # nav_enable 이 false면 보행 명령(master2ik)을 절대 보내지 않음
-        if status != 'MOVING':
+        if status != 'MOVING' and not walking:
             self.smoother.reset()       # 멈췄다가 다시 걸을 때는 0부터 부드럽게
         if self.nav_enable and self.goal is not None:
             fp = self.follower.p

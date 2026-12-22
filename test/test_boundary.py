@@ -127,10 +127,9 @@ def test_ready_body_never_crosses_center():
         assert worst < 0.0, (start, goal, worst)
 
 
-# ---------------- 필드 밖 허용 범위 (outside_allow): 나가도 멈추지 않음, 비용만 비쌈 ----------------
-def make_allow_planner(allow=0.3, cost=2.0):
-    return GridPlanner(-4.5, 4.5, -3.0, 3.0, robot_radius=ROBOT_R, margin=0.0,
-                       outside_allow=allow, outside_cost=cost)
+# ---------------- 필드 밖 허용 범위 (outside_allow) ----------------
+def make_allow_planner(allow=0.3):
+    return GridPlanner(-4.5, 4.5, -3.0, 3.0, robot_radius=ROBOT_R, margin=0.0, outside_allow=allow)
 
 
 def test_goal_outside_within_allow_goes_there():
@@ -149,8 +148,8 @@ def test_goal_outside_beyond_allow_is_pulled():
     assert 4.5 < path[-1][0] <= 4.8 + 1e-9
 
 
-def test_outside_cost_keeps_path_inside():
-    # 선 바로 옆을 따라가는 길: 필드 밖이 비싸서 안쪽으로 감
+def test_path_stays_inside_with_allow():
+    # 선 바로 옆을 따라가는 길: 필드 안으로 감
     pl = make_allow_planner()
     path = pl.plan((-3.0, -2.9), (3.0, -2.9))
     assert path is not None and all(pl.edge_distance(x, y) >= -1e-9 for x, y in path)
