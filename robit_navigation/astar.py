@@ -6,7 +6,8 @@
 순서
   1. 필드를 격자(바둑판)로 나눈다
   2. 꼬깔을 '꼬깔 반지름 + 로봇 반지름 + 여유'만큼 부풀려서 그 안의 칸을 막는다
-     필드 선 안쪽 boundary_margin 띠도 막는다 (로봇 몸이 필드 밖으로 안 나가게, 나가면 30초 페널티)
+     필드 선 안쪽 boundary_margin 띠도 막는다 (0이면 안 막음)
+     필드 밖 outside_allow 까지는 갈 수 있음 (막지 않고 비용만 비싸게 = 자체 페널티)
      max_x 를 정하면 그보다 오른쪽도 막는다 (Ready 때 RIGHT 진영에 들어가면 실패)
   3. A-star로 출발 칸 -> 목표 칸 최단 경로를 찾는다 (f = g + h)
   4. 칸 번호를 다시 필드 좌표 점 목록으로 바꿔서 돌려준다
@@ -17,7 +18,14 @@ import math
 
 class GridPlanner:
     def __init__(self, x_min, x_max, y_min, y_max, resolution=0.1,
-                 robot_radius=0.2, margin=0.15, boundary_margin=0.0):
+                 robot_radius=0.2, margin=0.15, boundary_margin=0.0,
+                 outside_allow=0.0, outside_cost=0.0):
+        self.field = (x_min, x_max, y_min, y_max)   # 필드 선 (m)
+        self.outside_allow = outside_allow          # 필드 선 밖으로 갈 수 있는 거리 (m), 0 = 못 나감
+        self.outside_cost = outside_cost            # 필드 밖 칸 지나가는 추가 비용 (배), 0 = 안 씀
+        # 지도(격자)는 필드보다 outside_allow 만큼 넓게
+        x_min, x_max = x_min - outside_allow, x_max + outside_allow
+        y_min, y_max = y_min - outside_allow, y_max + outside_allow
         self.x_min, self.y_min = x_min, y_min
         self.x_max, self.y_max = x_max, y_max
         self.boundary_margin = boundary_margin      # 로봇 중심이 필드 선에서 떨어져야 하는 거리 (m)
@@ -32,7 +40,10 @@ class GridPlanner:
         self.last_expanded = 0                      # 마지막 탐색에서 확장한 칸 수 (확인용)
         self.prefer, self.prefer_cost = None, 0.0     # 지금 길 근처 칸 (set_prefer)
         self.goal_moved = False                     # 마지막 계획에서 목표가 막혀서 가까운 곳으로 바꿨는지
-        self.goal_outside = False                   # 마지막 계획에서 목표가 필드 밖이라 안으로 당겼는지
+        self.goal_outside = False                   # 마지막 계획에서 목표가 허용 범위 밖이라 안으로 당겼는지
+        # 필드 선 밖 칸 (자체 페널티 칸)
+        self.out_cell = [[self.edge_distance(*self.to_point(i, j)) < -1e-9 for j in range(self.ny)]
+                         for i in range(self.nx)]
 
     # ---------------- 좌표 <-> 칸 번호 ----------------
     def to_cell(self, x, y):
@@ -54,7 +65,8 @@ class GridPlanner:
     # ---------------- 필드 테두리 ----------------
     def edge_distance(self, x, y):
         """필드 선까지 가장 가까운 거리 (선 밖이면 음수)"""
-        return min(x - self.x_min, self.x_max - x, y - self.y_min, self.y_max - y)
+        x0, x1, y0, y1 = self.field
+        return min(x - x0, x1 - x, y - y0, y1 - y)
 
     def zone_distance(self, x, y):
         """막힌 테두리(필드 선 안쪽 띠, max_x 금지선)까지 거리 (음수 = 막힌 곳 안)"""
@@ -163,13 +175,15 @@ class GridPlanner:
         """
         s = self.to_cell(*start_xy)
         g = self.to_cell(*goal_xy)
-        # 출발점이 필드 밖이면 (세팅 위치는 라인보다 뒤에 둠) 가장 가까운 필드 안 칸에서 시작
+        # 출발점이 지도 밖이면 (세팅 위치는 라인보다 뒤에 둠) 가장 가까운 지도 안 칸에서 시작
         s = (min(max(s[0], 0), self.nx - 1), min(max(s[1], 0), self.ny - 1))
         self.goal_moved = False
         self.goal_outside = False
         if not self.inside(*g):
-            # 목표가 필드 밖 (골대 근처 공 위치가 로컬/비전 때문에 골라인 밖으로 튄 경우 등)
-            # -> 포기하지 않고 필드 안에서 가장 가까운 칸으로 당김 (로봇은 필드 밖으로 안 나감)
+            # 목표가 필드 밖 허용 범위(outside_allow)보다 더 밖
+            # (골대 근처 공 위치가 로컬/비전 때문에 골라인 밖으로 크게 튄 경우 등)
+            # -> 포기하지 않고 허용 범위 안에서 가장 가까운 칸으로 당김
+            # (허용 범위 안이면 여기 안 걸림: 목표 그대로 감)
             g = (min(max(g[0], 0), self.nx - 1), min(max(g[1], 0), self.ny - 1))
             goal_xy = self.to_point(*g)
             self.goal_moved = True
@@ -235,6 +249,8 @@ class GridPlanner:
                 new_g = g_cost[cur] + cost * self.res
                 if self.prefer is not None and nb not in self.prefer:
                     new_g += cost * self.res * self.prefer_cost     # 지금 길에서 벗어난 칸 = 비쌈
+                if self.outside_cost > 0.0 and self.out_cell[nb[0]][nb[1]]:
+                    new_g += cost * self.res * self.outside_cost    # 필드 밖 칸 = 비쌈 (자체 페널티)
                 if new_g < g_cost.get(nb, float('inf')):
                     g_cost[nb] = new_g
                     parent[nb] = cur

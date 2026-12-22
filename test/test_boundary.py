@@ -125,3 +125,39 @@ def test_ready_body_never_crosses_center():
             worst = max(worst, x + ROBOT_R)                       # 몸의 가장 오른쪽
         assert c.arrived, (start, goal)
         assert worst < 0.0, (start, goal, worst)
+
+
+# ---------------- 필드 밖 허용 범위 (outside_allow): 나가도 멈추지 않음, 비용만 비쌈 ----------------
+def make_allow_planner(allow=0.3, cost=2.0):
+    return GridPlanner(-4.5, 4.5, -3.0, 3.0, robot_radius=ROBOT_R, margin=0.0,
+                       outside_allow=allow, outside_cost=cost)
+
+
+def test_goal_outside_within_allow_goes_there():
+    # 골라인 밖으로 25cm 튄 목표: 허용 범위(30cm) 안 -> 당기지 않고 그대로 감 (멈춤 없음)
+    pl = make_allow_planner()
+    path = pl.plan((2.0, 0.0), (4.75, 0.3))
+    assert path is not None and not pl.goal_outside and not pl.goal_moved
+    assert path[-1] == (4.75, 0.3)
+
+
+def test_goal_outside_beyond_allow_is_pulled():
+    # 허용 범위보다 더 밖: 허용 범위 끝까지 당겨서 감 (전처럼 거기서 ARRIVED)
+    pl = make_allow_planner()
+    path = pl.plan((2.0, 0.0), (5.3, 0.3))
+    assert path is not None and pl.goal_outside
+    assert 4.5 < path[-1][0] <= 4.8 + 1e-9
+
+
+def test_outside_cost_keeps_path_inside():
+    # 선 바로 옆을 따라가는 길: 필드 밖이 비싸서 안쪽으로 감
+    pl = make_allow_planner()
+    path = pl.plan((-3.0, -2.9), (3.0, -2.9))
+    assert path is not None and all(pl.edge_distance(x, y) >= -1e-9 for x, y in path)
+
+
+def test_start_outside_within_allow():
+    # 로봇이 이미 선 밖(허용 범위 안)에 있어도 그대로 계획해서 감
+    pl = make_allow_planner()
+    path = pl.plan((4.7, 0.0), (3.0, 0.0))
+    assert path is not None and path[0] == (4.7, 0.0)

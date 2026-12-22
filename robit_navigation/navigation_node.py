@@ -92,7 +92,9 @@ TUNABLE = {
     'robot_radius': 0.15,      # 로봇 25 x 17cm를 덮는 원 반지름 (m)
     'margin': 0.0,             # 추가 여유 (m)
     'center_margin': 0.2,      # RIGHT 진영 금지일 때 로봇 중심이 가운데선에서 떨어져야 하는 거리 (m)
-    'boundary_margin': 0.0,    # 로봇 중심이 필드 선에서 떨어져야 하는 거리 (m), 필드 밖 = 30초 페널티
+    'boundary_margin': 0.0,    # 로봇 중심이 필드 선에서 떨어져야 하는 거리 (m), 0 = 안 막음
+    'outside_allow': 0.3,      # 필드 선 밖으로 나가도 되는 거리 (m). 골라인 근처 공이 튀어도 이 안이면 멈추지 않고 감
+    'outside_cost': 2.0,       # 필드 밖 칸 추가 비용 (배) = 자체 페널티. 클수록 필드 밖으로 덜 나감, 0 = 안 씀
     'cone_radius': 0.1,        # 꼬깔 14 x 14cm를 덮는 원 반지름 (m)
     'ball_radius': 0.07,       # 공 반지름 (지름 14cm) (m)
     'replan_period': 1.0,      # 몇 초마다 다시 계획
@@ -178,7 +180,7 @@ class NavigationNode(Node):
         self.path = None
         self.planned_goal = None   # 마지막으로 계획한 목표 (같은 목표면 지금 쪽 유지)
         self.goal_moved = False    # 목표가 막혀서 가까운 곳으로 바꿔 가는 중
-        self.goal_outside = False  # 목표가 필드 밖이라 필드 안으로 당겨서 가는 중
+        self.goal_outside = False  # 목표가 허용 범위보다 더 밖이라 안으로 당겨서 가는 중
         self.last_walk = (0.0, 0.0, 0.0)   # 지난번 보행으로 보낸 (x, y, yaw) (변화율 제한용)
         self.last_walk_time = None
         self.need_replan = False
@@ -262,7 +264,8 @@ class NavigationNode(Node):
         hl, hw = self.field_l / 2.0, self.field_w / 2.0
         self.planner = GridPlanner(-hl, hl, -hw, hw, resolution=self.res,
                                    robot_radius=p('robot_radius'), margin=p('margin'),
-                                   boundary_margin=p('boundary_margin'))
+                                   boundary_margin=p('boundary_margin'),
+                                   outside_allow=p('outside_allow'), outside_cost=p('outside_cost'))
         self.planner.set_max_x(-p('center_margin') if self.left_only else None)
 
     def set_tolerance(self, dist, yaw):
@@ -387,7 +390,8 @@ class NavigationNode(Node):
         self.last_plan_time = self.get_clock().now()
         self.need_replan = False
         if self.goal_outside:
-            self.get_logger().warn('목표가 필드 밖 -> 필드 안에서 가장 가까운 곳으로 감', throttle_duration_sec=5.0)
+            self.get_logger().warn('목표가 필드 밖 허용 범위(outside_allow)보다 더 밖 -> 허용 범위 안에서 가장 가까운 곳으로 감',
+                                   throttle_duration_sec=5.0)
         elif self.goal_moved:
             self.get_logger().warn('목표가 꼬깔·공·다른 로봇 범위 안 -> 목표에서 가장 가까운 갈 수 있는 곳으로 감',
                                    throttle_duration_sec=5.0)
@@ -419,7 +423,7 @@ class NavigationNode(Node):
         if self.path is not None and self.goal_moved and math.hypot(
                 self.path[-1][0] - self.robot[0], self.path[-1][1] - self.robot[1]) < max(self.default_tol[0], 0.15):
             # 목표 대신 가장 가까운 곳까지 왔는데 원래 목표는 아직 못 가는 곳
-            #   필드 밖 목표: 필드 안에서 갈 수 있는 데까지 왔음 -> ARRIVED (ta가 align으로 넘어갈 수 있게)
+            #   허용 범위보다 더 밖 목표: 갈 수 있는 데까지 왔음 -> ARRIVED (ta가 align으로 넘어갈 수 있게)
             #   꼬깔 범위 안 목표: 진짜로 못 감 -> BLOCKED
             # (멀리 있을 때 잠깐 겹치거나 튄 건 해당 없음: 가까운 곳으로 계속 가다가 다시 계획)
             self.publish(cmd, 'ARRIVED' if self.goal_outside else 'BLOCKED')
