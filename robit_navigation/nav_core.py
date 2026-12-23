@@ -437,7 +437,7 @@ class PathFollower:
             c -= 1
         c = min(max(c, nearest + 1), n - 1)
         front, left = field_to_robot(robot, path[c][0], path[c][1])
-        # 앞 속도는 목표까지 남은 경로 길이로 정함 (멀면 계속 최대 속도, Bit-Bots 방식)
+        # 앞 속도는 목표까지 남은 경로 길이로 정함
         f, l, t = self.walk.step(front, left, self.front_pid, self.left_pid, self.turn_pid, dt, False, remain)
         return self.check_motion(robot, Command(front=f, left=l, turn=t, remain=remain, carrot=tuple(path[c])),
                                  path[c])
