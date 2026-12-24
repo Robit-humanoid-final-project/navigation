@@ -221,3 +221,16 @@ def test_near_cone_kept_out_of_view():
     mem.update_field(robot, [(0.8, 0.0)], 4.0)
     mem.update_field(robot, [], 4.1)
     assert mem.confirmed() == []
+
+
+def test_close_cone_not_in_view():
+    """view_min_range 보다 가까운 꼬깔은 카메라 앞이어도 시야 밖으로 봄 -> 안 보여도 바로 안 지움"""
+    import math
+    p = ObstacleMemoryParams(min_hits=1, forget_time=0.0, smoothing=1.0, max_unseen_time=0.3,
+                             near_keep_dist=1.0, near_keep_time=15.0, view_min_range=1.0,
+                             view_half_angle=math.radians(30.0), view_range=3.0)
+    mem = ObstacleMemory(p)
+    robot = (0.0, 0.0, 0.0)
+    mem.update_field(robot, [(0.6, 0.0), (2.0, 0.0)], 0.0)
+    mem.update_field(robot, [], 0.1)
+    assert mem.confirmed() == [(0.6, 0.0)]       # 2m 꼬깔은 카메라 앞인데 안 보여서 지움, 0.6m 는 남김

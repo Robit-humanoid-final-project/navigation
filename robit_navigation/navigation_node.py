@@ -102,7 +102,7 @@ TUNABLE = {
     'keep_side_cost': 0.5,     # 지금 길에서 40cm 넘게 벗어난 칸의 추가 비용 (배). 꼬깔이 흔들려도 왼쪽/오른쪽이 안 바뀌게, 0 = 안 씀
     'require_localized': False,  # True: world_model.is_localized 가 false면 멈춤 (Localization 구현 후 켜기)
     # 우리 팀 다른 로봇 피하기
-    'teammate_radius': 0.30,   # 다른 로봇 몸통 반지름 (m)
+    'teammate_radius': 0.35,   # 다른 로봇 범위 반지름 (m). + robot_radius = 중심끼리 이 거리 안으로 안 감 (0.35 + 0.15 = 50cm)
     'yield_to_teammate': False,   # True: 다른 로봇이 가까이서 움직이면 멈춰서 양보 (한 로봇만 True)
     'yield_dist': 0.9,         # 이 거리 안에서 양보 (m)
     'stop_dist': 0.45,         # 다른 로봇이 바로 앞 이 거리 안이면 안전 정지 (m)
@@ -124,11 +124,12 @@ STARTUP_ONLY = {
     # 꼬깔 기억 (카메라 시야와 맞추기)
     'view_angle_deg': 60.0,    # 카메라 시야 전체 각도
     'view_range': 3.0,         # 카메라가 꼬깔을 볼 수 있는 거리 (m)
+    'view_min_range': 1.0,     # 이것보다 가까운 꼬깔은 카메라에 거의 안 잡힘 (m) -> 안 보여도 바로 안 지움 (rosbag: 0.5m 안 6%)
     'merge_dist': 0.5,         # 이 거리 안이면 같은 꼬깔 (카메라가 흔들려도 같은 꼬깔로 묶이게)
     # Localization이 꼬깔을 매 프레임 보낼 때 값
     #   (3초에 한 번 보내면: min_hits 1, forget_time 4.0, cone_smoothing 1.0 = 받으면 바로 인정, 다음 값까지 유지)
     'min_hits': 1,             # 몇 번 봐야 진짜 꼬깔로 인정
-    'forget_time': 0.0,        # 보여야 할 곳에서 이만큼 안 보이면 지움 (s). Localization 보내는 간격보다 길게
+    'forget_time': 0.5,       # 카메라 앞인데 이만큼 안 보이면 지움 (s). 비전이 프레임 절반은 놓쳐서 0이면 진짜 꼬깔도 지워짐
     'cone_smoothing': 1.0,     # 다시 받으면 위치를 얼마나 새 값 쪽으로 옮길지 (1 = 새 값으로 바로 바꿈, 0.3 = 30%만)
     'max_unseen_time': 0.3,   # 카메라 밖이어도 이만큼 다시 안 보이면 지움 (s), 0 = 안 지움 (유령 꼬깔 방지)
     'near_keep_dist': 1.0,     # 카메라 밖이어도 로봇에서 이 거리 안 꼬깔은 (m)
@@ -164,6 +165,7 @@ class NavigationNode(Node):
         self.memory = ObstacleMemory(ObstacleMemoryParams(
             merge_dist=p('merge_dist'), min_hits=p('min_hits'), forget_time=p('forget_time'),
             view_half_angle=math.radians(p('view_angle_deg')) / 2.0, view_range=p('view_range'),
+            view_min_range=p('view_min_range'),
             max_unseen_time=p('max_unseen_time'), smoothing=p('cone_smoothing'),
             near_keep_dist=p('near_keep_dist'), near_keep_time=p('near_keep_time'),
             field_half_x=p('field_length') / 2.0, field_half_y=p('field_width') / 2.0))  # 필드 밖 꼬깔 버림

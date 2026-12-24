@@ -29,6 +29,7 @@ class ObstacleMemoryParams:
     forget_time: float = 2.0                # 보여야 할 곳에서 이만큼 안 보이면 지움 (s)
     view_half_angle: float = math.radians(30.0)   # 카메라 시야 절반 (전체 60도)
     view_range: float = 3.0                 # 카메라가 꼬깔을 볼 수 있는 거리 (m)
+    view_min_range: float = 0.0             # 이것보다 가까운 꼬깔은 카메라에 안 잡힘 (m), 시야 밖으로 봄
     smoothing: float = 0.3                  # 다시 볼 때 위치를 얼마나 새 값 쪽으로 옮길지 (0~1)
     max_unseen_time: float = 10.0           # 카메라 밖이어도 이만큼 다시 안 보이면 지움 (s), 0 = 안 지움
     near_keep_dist: float = 1.0             # 카메라 밖이어도 로봇에서 이 거리 안이면 (m)
@@ -51,9 +52,11 @@ class ObstacleMemory:
                 and (self.p.field_half_y <= 0.0 or abs(fy) <= self.p.field_half_y))
 
     def in_view(self, robot, fx, fy):
-        """이 점(필드 기준)이 지금 카메라 시야 안인지"""
+        """이 점(필드 기준)이 지금 카메라 시야 안인지
+        (view_min_range 보다 가까우면 시야 밖으로 봄: 카메라가 아래를 못 봐서 가까운 꼬깔은 거의 안 잡힘)"""
         front, left = field_to_robot(robot, fx, fy)
-        return (math.hypot(front, left) < self.p.view_range
+        d = math.hypot(front, left)
+        return (self.p.view_min_range <= d < self.p.view_range
                 and abs(math.atan2(left, front)) < self.p.view_half_angle)
 
     def confirmed(self):
