@@ -71,6 +71,7 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
 | 위치 | 내용 |
 |---|---|
 | 왼쪽 | 필드 (Localization 맵 그림): 로봇, 꼬깔, 공, 다른 로봇, 경로, 위험 범위, 목표. 왼쪽 위에 로봇 이름 |
+| 왼쪽 (패스 계획) | UDP TeamData 패스 계획: 킥 위치(주황 원), 공이 굴러갈 길(주황 점선), 공 도착 예상(주황 원), 리시버 좌표(청록 점)와 공 도착 쪽을 바라보는 화살표. `/TeamData`(우리 tp가 보냄)와 `/Team2Data`(UDP로 받음) 중 `coordination_valid`인 값, 1초 넘게 안 오면 안 그림 |
 | 오른쪽 위 | 로봇 기준 화면 (로봇이 보는 방향 = 위), 상태, 보행으로 나가는 값 (x, y, yaw, flag), 도착 예상 |
 | 오른쪽 아래 | 기록 (상태 바뀐 것) |
 

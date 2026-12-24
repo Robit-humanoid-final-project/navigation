@@ -2,6 +2,7 @@
 내비게이션 UI (실제 로봇용, 보기 전용)
 
   왼쪽   필드: 로봇, 꼬깔, 공, 다른 로봇, A-star 경로, 위험 범위, 당근, 목표 (Localization 맵 그림 위에)
+         + 패스 계획 (UDP TeamData): 킥 위치, 공이 굴러갈 길(점선), 공 도착 예상, 리시버 좌표와 바라볼 방향
   오른쪽 위   로봇 기준 화면: 로봇이 바라보는 방향이 위쪽, 상태, 보행 명령(master2ik) 값
   오른쪽 아래 기록 (상태 바뀐 것)
 
@@ -9,7 +10,8 @@
 튜닝: navigation_node.py 의 기본값을 바꾸고 다시 켜기, 또는 ros2 param set /navigation_node <이름> <값>
 
 받는 토픽:  world_model (Localization: 로봇·공·꼬깔), nav_path, nav_feedback, nav_debug (내비게이션 그림),
-            master2ik (보행으로 실제 나가는 값, 화면 표시용)
+            master2ik (보행으로 실제 나가는 값, 화면 표시용),
+            /TeamData (우리 tp가 UDP로 보내는 값), /Team2Data (UDP로 받은 다른 로봇 값) -> 패스 계획
 """
 import math
 import os
@@ -19,7 +21,7 @@ import sys
 import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Path
-from humanoid_interfaces.msg import Master2IkMsg, NavFeedback, WorldModel
+from humanoid_interfaces.msg import Master2IkMsg, NavFeedback, TeamData, WorldModel
 from visualization_msgs.msg import Marker, MarkerArray
 
 from python_qt_binding.QtCore import QPointF, QRectF, Qt, QTimer
@@ -40,6 +42,9 @@ BORDER = 1.0                               # K: 필드 선 바깥 여백
 # 필드 그림: Localization 맵 이미지 (1100 x 800 px = 11 x 8m, 1m = 100px, 가운데 = 원점)
 FIELD_MAP = 'field_map.png'
 CONE_DRAW_R = 0.1                # 지금 보이는 꼬깔 그리는 반지름 (m)
+PLAN_TIMEOUT = 1.0               # 패스 계획이 이 시간(s) 넘게 안 오면 안 그림
+PLAN_COLOR = '#ffb020'           # 킥 위치, 공이 굴러갈 길, 공 도착 예상
+RECEIVER_COLOR = '#2ee6b0'       # 리시버 좌표, 바라볼 방향
 ROBOT_COLOR = '#1e63d6'
 
 STATUS_COLOR = {'IDLE': '#ffffff', 'MOVING': '#ffe14d', 'ARRIVED': '#5dff7a', 'WAITING': '#4dd0ff',
@@ -76,6 +81,8 @@ class NavGuiNode(Node):
         self.eta = -1.0
         self.walk = (0.0, 0.0, 0.0, 0.0)   # 보행으로 나가는 값 (x_length, y_length, yaw, flag)
         self.markers = {}          # (ns, id) -> Marker (내비게이션 그림)
+        self.plan = None           # 패스 계획 (로봇 1이 정함, UDP TeamData)
+        self.plan_time = None
         self.log = None            # 화면 기록 함수 (창에서 연결)
 
         self.create_subscription(WorldModel, 'world_model', self.on_world, 10)
@@ -83,6 +90,10 @@ class NavGuiNode(Node):
         self.create_subscription(NavFeedback, 'nav_feedback', self.on_feedback, 10)
         self.create_subscription(MarkerArray, 'nav_debug', self.on_markers, 10)
         self.create_subscription(Master2IkMsg, 'master2ik', self.on_walk, 10)
+        # 패스 계획: 로봇 1(키커 쪽)이 정해서 UDP로 공유. 우리 tp가 보내는 값(/TeamData)과
+        # 다른 로봇한테서 받은 값(/Team2Data) 중 coordination_valid 인 쪽을 씀 -> 키커, 리시버 UI 둘 다 보임
+        self.create_subscription(TeamData, '/TeamData', self.on_team, 10)
+        self.create_subscription(TeamData, '/Team2Data', self.on_team, 10)
 
     def on_world(self, m):
         """Localization 의 world_model (필드 기준)"""
@@ -106,6 +117,29 @@ class NavGuiNode(Node):
 
     def on_walk(self, m):
         self.walk = (m.x_length, m.y_length, m.yaw, m.flag)
+
+    def on_team(self, m):
+        """UDP TeamData 의 패스 계획 (coordination_valid 일 때만, 값이 숫자가 아니면 버림)"""
+        if not m.coordination_valid:
+            return
+
+        def point(ok, x, y):
+            return (float(x), float(y)) if ok and math.isfinite(x) and math.isfinite(y) else None
+
+        self.plan = {
+            'kicker': int(m.kicker_id),
+            'origin': point(True, m.kick_origin_x, m.kick_origin_y),
+            'receive': point(m.receive_target_valid, m.receive_target_x, m.receive_target_y),
+            'landing': point(m.pass_landing_valid, m.pass_landing_x, m.pass_landing_y),
+        }
+        self.plan_time = self.get_clock().now()
+
+    def plan_now(self):
+        """믿을 만한 패스 계획 (PLAN_TIMEOUT 넘게 안 왔으면 None)"""
+        if self.plan is None:
+            return None
+        age = (self.get_clock().now() - self.plan_time).nanoseconds * 1e-9
+        return self.plan if age < PLAN_TIMEOUT else None
 
     def on_markers(self, arr):
         for mk in arr.markers:
@@ -175,6 +209,7 @@ class FieldView(QWidget):
             p.drawEllipse(self.to_px(*self.node.ball), max(0.07 * s, 3.0), max(0.07 * s, 3.0))
 
         # A-star 경로, 로봇 (실제 크기 25 x 17cm 네모, 앞면 25cm)
+        self.draw_plan(p, s)
         if len(self.node.path) >= 2:
             p.setPen(QPen(QColor(40, 110, 255), max(2.0, 0.03 * s)))
             p.setBrush(Qt.NoBrush)
@@ -249,6 +284,40 @@ class FieldView(QWidget):
                 p.setPen(qcolor(mk.color))
                 p.setFont(QFont('Sans', 10, QFont.Bold))
                 p.drawText(c - QPointF(30, 0), mk.text)
+
+    def draw_plan(self, p, s):
+        """패스 계획 (UDP): 킥 위치, 공이 굴러갈 길(점선), 공 도착 예상, 리시버 좌표 + 바라볼 방향"""
+        plan = self.node.plan_now()
+        if plan is None:
+            return
+        origin, receive, landing = plan['origin'], plan['receive'], plan['landing']
+        amber, teal = QColor(PLAN_COLOR), QColor(RECEIVER_COLOR)
+        p.setFont(QFont('Sans', 9, QFont.Bold))
+        r = max(0.12 * s, 5.0)
+        if origin is not None and landing is not None:
+            pen = QPen(amber, max(2.0, 0.03 * s))
+            pen.setStyle(Qt.DashLine)
+            p.setPen(pen)
+            p.drawLine(self.to_px(*origin), self.to_px(*landing))       # 공이 굴러갈 길
+        if origin is not None:
+            p.setPen(QPen(amber, 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(self.to_px(*origin), r, r)                    # 킥 위치 (공)
+            p.drawText(self.to_px(*origin) + QPointF(r + 3, -r), f'킥 robot{plan["kicker"]}')
+        if landing is not None:
+            p.setPen(QPen(amber, 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(self.to_px(*landing), r, r)                   # 공 도착 예상
+            p.drawText(self.to_px(*landing) + QPointF(r + 3, -r), '공 도착')
+        if receive is not None:
+            p.setPen(QPen(QColor(0, 0, 0, 120), 1))
+            p.setBrush(teal)
+            p.drawEllipse(self.to_px(*receive), r, r)                   # 리시버 좌표
+            if landing is not None and math.hypot(landing[0] - receive[0], landing[1] - receive[1]) > 1e-3:
+                yaw = math.atan2(landing[1] - receive[1], landing[0] - receive[0])
+                self.draw_arrow(p, receive[0], receive[1], yaw, 0.45, teal, s)   # 바라볼 방향
+            p.setPen(teal)
+            p.drawText(self.to_px(*receive) + QPointF(r + 3, r + 10), '리시버')
 
     def draw_robot(self, p, x, y, yaw, s):
         c, sn = math.cos(yaw), math.sin(yaw)
