@@ -102,7 +102,7 @@ TUNABLE = {
     'keep_side_cost': 0.5,     # 지금 길에서 40cm 넘게 벗어난 칸의 추가 비용 (배). 꼬깔이 흔들려도 왼쪽/오른쪽이 안 바뀌게, 0 = 안 씀
     'require_localized': False,  # True: world_model.is_localized 가 false면 멈춤 (Localization 구현 후 켜기)
     # 우리 팀 다른 로봇 피하기
-    'teammate_radius': 0.15,   # 다른 로봇 몸통 반지름 (m)
+    'teammate_radius': 0.30,   # 다른 로봇 몸통 반지름 (m)
     'yield_to_teammate': False,   # True: 다른 로봇이 가까이서 움직이면 멈춰서 양보 (한 로봇만 True)
     'yield_dist': 0.9,         # 이 거리 안에서 양보 (m)
     'stop_dist': 0.45,         # 다른 로봇이 바로 앞 이 거리 안이면 안전 정지 (m)
