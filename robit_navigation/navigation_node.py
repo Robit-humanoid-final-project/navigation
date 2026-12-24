@@ -110,8 +110,8 @@ TUNABLE = {
     'ik_max_y': 10.0,          # 옆 속도가 max_side_near 일 때 y_length  (yaml Nav_test_side_L)
     'ik_max_yaw': 5.0,         # 회전 속도가 max_turn 일 때 yaw          (yaml Nav_test_Yaw_L)
     # 보행 값 변화율 제한 (보행이 갑자기 바뀌는 값에 약함): 1초에 이만큼만 바뀜, 멈춤(0)은 바로. 0 = 제한 없음
-    'walk_rate_xy': 10.0,      # x_length, y_length 가 1초에 바뀔 수 있는 최대
-    'walk_rate_yaw': 4.0,      # yaw 가 1초에 바뀔 수 있는 최대
+    'walk_rate_xy': 5.0,      # x_length, y_length 가 1초에 바뀔 수 있는 최대
+    'walk_rate_yaw': 2.0,      # yaw 가 1초에 바뀔 수 있는 최대
 }
 # 시작할 때만 읽는 값
 STARTUP_ONLY = {
