@@ -129,6 +129,8 @@ STARTUP_ONLY = {
     'forget_time': 0.0,        # 보여야 할 곳에서 이만큼 안 보이면 지움 (s). Localization 보내는 간격보다 길게
     'cone_smoothing': 1.0,     # 다시 받으면 위치를 얼마나 새 값 쪽으로 옮길지 (1 = 새 값으로 바로 바꿈, 0.3 = 30%만)
     'max_unseen_time': 0.3,   # 카메라 밖이어도 이만큼 다시 안 보이면 지움 (s), 0 = 안 지움 (유령 꼬깔 방지)
+    'near_keep_dist': 1.0,     # 카메라 밖이어도 로봇에서 이 거리 안 꼬깔은 (m)
+    'near_keep_time': 3.0,     # 이만큼 기억 (s). 옆·뒤로 빠진 진짜 꼬깔 유지, 0 = 안 씀
     # 보행 담당 yaml. '' = 우리 패키지 config/walking_parm.yaml. 없으면 위 ik_max 값 사용
     'walking_parm_file': '',
 }
@@ -161,6 +163,7 @@ class NavigationNode(Node):
             merge_dist=p('merge_dist'), min_hits=p('min_hits'), forget_time=p('forget_time'),
             view_half_angle=math.radians(p('view_angle_deg')) / 2.0, view_range=p('view_range'),
             max_unseen_time=p('max_unseen_time'), smoothing=p('cone_smoothing'),
+            near_keep_dist=p('near_keep_dist'), near_keep_time=p('near_keep_time'),
             field_half_x=p('field_length') / 2.0, field_half_y=p('field_width') / 2.0))  # 필드 밖 꼬깔 버림
 
         self.robot = None          # 아직 위치를 못 받았으면 None

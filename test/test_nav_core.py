@@ -198,3 +198,26 @@ def test_limit_walk():
     assert limit_walk((30.0, 0.0, 0.0), (10.0, 0.0, 0.0), rates, 0.1)[0] == 29.0
     # 제한 0 = 바로
     assert limit_walk((0.0, 0.0, 0.0), (30.0, 0.0, 5.0), (0.0, 0.0, 0.0), 0.1)[:3] == (30.0, 0.0, 5.0)
+
+
+def test_near_cone_kept_out_of_view():
+    """카메라 밖 + 로봇 1m 안 꼬깔은 3초 기억, 멀면 0.3초 뒤 지움, 카메라 앞인데 안 보이면 바로 지움"""
+    import math
+    p = ObstacleMemoryParams(min_hits=1, forget_time=0.0, smoothing=1.0, max_unseen_time=0.3,
+                             near_keep_dist=1.0, near_keep_time=3.0,
+                             view_half_angle=math.radians(30.0), view_range=3.0)
+    mem = ObstacleMemory(p)
+    robot = (0.0, 0.0, 0.0)                     # +x 를 봄
+    mem.update_field(robot, [(0.8, 0.0), (2.5, 0.0), (1.5, 0.2)], 0.0)
+    assert len(mem.confirmed()) == 3
+    # 로봇이 왼쪽(+y)을 봄: 세 꼬깔 다 카메라 밖
+    turned = (0.0, 0.0, math.pi / 2)
+    mem.update_field(turned, [], 1.0)
+    left = sorted(mem.confirmed())
+    assert left == [(0.8, 0.0)]                 # 1m 안만 남음 (멀리 있는 둘은 0.3초 지나서 지움)
+    mem.update_field(turned, [], 3.5)
+    assert mem.confirmed() == []                # 3초 지나면 가까운 것도 지움
+    # 카메라 앞인데 안 보이면 가까워도 바로 지움 (유령 제거)
+    mem.update_field(robot, [(0.8, 0.0)], 4.0)
+    mem.update_field(robot, [], 4.1)
+    assert mem.confirmed() == []

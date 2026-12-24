@@ -10,6 +10,8 @@ A-star가 그쪽으로 길을 낼 수 있다. 그래서:
   4. 카메라에 보여야 할 곳인데 한동안 안 보이면 지운다 (잘못 본 것 / 치워진 꼬깔)
   5. 카메라 밖이어도 아주 오래(max_unseen_time) 다시 안 보이면 지운다
      (내 위치가 잠깐 틀렸을 때 엉뚱한 곳에 찍힌 "유령 꼬깔"이 계속 남지 않게)
+     단, 카메라 밖 + 로봇 가까이(near_keep_dist 안)는 near_keep_time 동안 기억한다
+     (로봇이 지나가거나 고개를 돌려서 옆·뒤로 빠진 진짜 꼬깔. 유령은 대부분 카메라 앞에 생겨서 5번으로 바로 지워짐)
   6. 필드 밖에 보인 꼬깔은 버린다 (꼬깔은 필드 안에만 있음)
 꼬깔 위치를 고정하지는 않는다: 내 위치가 틀린 순간에 고정되면 틀린 위치가 계속 남기 때문
 (RoboCup Bit-Bots robot_filter 도 고정 없이 새로 본 위치로 바꾸고 10초 안 보이면 지움)
@@ -29,6 +31,8 @@ class ObstacleMemoryParams:
     view_range: float = 3.0                 # 카메라가 꼬깔을 볼 수 있는 거리 (m)
     smoothing: float = 0.3                  # 다시 볼 때 위치를 얼마나 새 값 쪽으로 옮길지 (0~1)
     max_unseen_time: float = 10.0           # 카메라 밖이어도 이만큼 다시 안 보이면 지움 (s), 0 = 안 지움
+    near_keep_dist: float = 1.0             # 카메라 밖이어도 로봇에서 이 거리 안이면 (m)
+    near_keep_time: float = 0.0             # 이만큼 기억 (s), 0 = 안 씀 (max_unseen_time 규칙 그대로)
     field_half_x: float = 0.0               # 필드 절반 길이 (m), 이 밖에 보인 꼬깔은 버림, 0 = 검사 안 함
     field_half_y: float = 0.0               # 필드 절반 폭 (m)
 
@@ -87,15 +91,23 @@ class ObstacleMemory:
                 self.tracks.append({'x': fx, 'y': fy, 'hits': 1, 'last_seen': now})
                 updated.add(len(self.tracks) - 1)
 
-        # 2. 지우기: 카메라에 보여야 할 곳인데 forget_time 동안 안 보임,
-        #           또는 (카메라 밖이어도) max_unseen_time 동안 안 보임
+        # 2. 지우기: 카메라 앞인데 forget_time 동안 안 보임,
+        #           카메라 밖 + 로봇 가까이(near_keep_dist)면 near_keep_time 동안 안 보임,
+        #           카메라 밖 + 멀면 max_unseen_time 동안 안 보임
         def keep(k, t):
             if k in updated:
                 return True
             unseen = now - t['last_seen']
-            if self.p.max_unseen_time > 0.0 and unseen > self.p.max_unseen_time:
-                return False
-            return not self.in_view(robot, t['x'], t['y']) or unseen <= self.p.forget_time
+            if self.in_view(robot, t['x'], t['y']):
+                # 카메라 앞인데 안 보임: forget_time 지나면 지움 (유령 꼬깔 바로 제거)
+                return unseen <= self.p.forget_time and (
+                    self.p.max_unseen_time <= 0.0 or unseen <= self.p.max_unseen_time)
+            if (self.p.near_keep_time > 0.0 and
+                    math.hypot(t['x'] - robot[0], t['y'] - robot[1]) <= self.p.near_keep_dist):
+                # 카메라 밖 + 로봇 가까이: 옆·뒤로 빠진 진짜 꼬깔이라 near_keep_time 동안 기억
+                return unseen <= self.p.near_keep_time
+            # 카메라 밖 + 멂: max_unseen_time 지나면 지움 (0 = 안 지움)
+            return self.p.max_unseen_time <= 0.0 or unseen <= self.p.max_unseen_time
         self.tracks = [t for k, t in enumerate(self.tracks) if keep(k, t)]
 
         # 3. 계획에 쓰는 꼬깔 목록이 바뀌었는지 (개수가 달라졌거나 10cm 넘게 움직였으면)
