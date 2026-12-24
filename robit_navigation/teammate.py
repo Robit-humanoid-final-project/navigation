@@ -10,7 +10,10 @@
    잠깐 멈춘다 (WAITING). 다른 로봇은 멈춘 나를 꼬깔처럼 돌아서 지나간다.
    다른 로봇이 멈춰 있으면 양보하지 않는다 (서 있는 로봇 때문에 계속 기다리지 않게).
 3. 목표에 다른 로봇이 서 있어서 길이 없으면, 다른 로봇을 빼고 경로를 짠다 (곧 비킬 테니까)
-4. 안전 정지: 다른 로봇이 바로 앞(stop_dist 안)에 있으면 누구든 멈춘다 (부딪히지 않게)
+4. 안전 정지: 다른 로봇이 바로 앞(stop_dist 안)에 있으면 멈춘다 (부딪히지 않게)
+5. 패스 계획(UDP kicker_id)이 있으면 역할로 정함 (stop_for_teammate):
+   키커는 멈추고, 리시버는 안 멈추고 키커를 꼬깔처럼 돌아서 감
+   (둘 다 멈추면 겹친 채로 서 있어서 키커가 공을 못 찾을 수 있음)
 """
 import math
 
@@ -41,6 +44,22 @@ def too_close(robot, toward, mate, stop_dist=0.45, half_angle=math.radians(45.0)
         return False
     return (math.hypot(mate[0] - robot[0], mate[1] - robot[1]) < stop_dist
             and ahead(robot, toward, mate, half_angle))
+
+
+def stop_for_teammate(role, yield_to_teammate, close, yield_needed):
+    """
+    다른 로봇 때문에 멈출지
+      role: 'kicker' / 'receiver' / None (패스 계획이 없어서 모름)
+      close: 바로 앞에 붙었는지 (too_close), yield_needed: 양보 조건인지 (should_yield)
+    키커    : 가까이 오면 멈춤 (안전 정지 + 양보) -> 리시버가 돌아서 지나감
+    리시버  : 멈추지 않음 (키커를 꼬깔처럼 피해서 감)
+    모름    : 안전 정지는 둘 다, 양보는 yield_to_teammate 인 로봇만
+    """
+    if role == 'receiver':
+        return False
+    if role == 'kicker':
+        return close or yield_needed
+    return close or (yield_to_teammate and yield_needed)
 
 
 def look_ahead_point(path, robot, points):

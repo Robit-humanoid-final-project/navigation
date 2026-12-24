@@ -18,6 +18,8 @@
   /Team2Data     humanoid_interfaces/TeamData     우리 팀 다른 로봇 위치 robot_x, robot_y (필드 기준) <- UDP
   nav_clear_cones std_msgs/Empty                  꼬깔 기억 지우기 (UI 버튼, 위치가 크게 틀렸다가 다시 잡혔을 때)
                  꼬깔처럼 피함. 1초 넘게 안 오면 무시. 양보(yield_to_teammate)·안전 정지 때는 멈춤
+                 coordination_valid 면 kicker_id 로 역할을 정함: 키커는 멈추고 리시버는 피해서 감
+  /TeamData      humanoid_interfaces/TeamData     우리 tp가 UDP로 보내는 값 -> 내 robot_id, kicker_id
 
 보내는 토픽:
   nav_feedback   humanoid_interfaces/NavFeedback  -> Taskplanner
@@ -57,7 +59,7 @@ from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, TeamD
 
 from robit_navigation.astar import GridPlanner
 from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_with_teammate,
-                                      should_yield, too_close)
+                                      should_yield, stop_for_teammate, too_close)
 from robit_navigation.nav_core import (CmdSmoother, ControllerParams, PathFollower, limit_walk, path_remaining,
                                      read_walking_parm, to_walk)
 from robit_navigation.obstacle_memory import ObstacleMemory, ObstacleMemoryParams
@@ -179,6 +181,9 @@ class NavigationNode(Node):
         self.teammate_time = None  # 다른 로봇 위치를 마지막으로 받은 시간
         self.teammate_planned = None   # 경로 계획할 때 쓴 다른 로봇 위치
         self.teammate_speed = SpeedEstimator()
+        self.my_id = None          # 내 로봇 번호 (우리 tp가 보내는 /TeamData robot_id)
+        self.kicker_id = 0         # 패스 계획의 키커 번호 (UDP TeamData, 0 = 모름)
+        self.kicker_time = None
         self.path = None
         self.planned_goal = None   # 마지막으로 계획한 목표 (같은 목표면 지금 쪽 유지)
         self.goal_moved = False    # 목표가 막혀서 가까운 곳으로 바꿔 가는 중
@@ -200,6 +205,7 @@ class NavigationNode(Node):
         self.create_subscription(NavCommand, 'nav_command', self.on_command, 10)
         self.create_subscription(WorldModel, 'world_model', self.on_world, 10)
         self.create_subscription(TeamData, '/Team2Data', self.on_teammate, 10)   # UDP로 받은 다른 로봇 정보
+        self.create_subscription(TeamData, '/TeamData', self.on_own_team, 10)    # 우리 tp가 UDP로 보내는 값
         self.create_subscription(Empty, 'nav_clear_cones', self.on_clear_cones, 10)
         # 보내기
         self.walk_pub = self.create_publisher(Master2IkMsg, 'master2ik', 10)
@@ -353,6 +359,7 @@ class NavigationNode(Node):
           - 경기장에 없을 때: main_state 가 READY(1) / SET(2) / PLAYING(3) 이 아님 (INITIAL, FINISHED)
           - 위치를 아직 못 잡았을 때: (0, 0) 이 오거나 숫자가 아님
         """
+        self.read_kicker(msg)
         x, y = float(msg.robot_x), float(msg.robot_y)
         if (msg.main_state not in (1, 2, 3) or not (math.isfinite(x) and math.isfinite(y))
                 or (abs(x) < 1e-3 and abs(y) < 1e-3)):
@@ -364,6 +371,26 @@ class NavigationNode(Node):
         if (self.teammate_planned is None
                 or math.hypot(x - self.teammate_planned[0], y - self.teammate_planned[1]) > 0.15):
             self.need_replan = True
+
+    def on_own_team(self, msg):
+        """우리 tp가 UDP로 보내는 값 (/TeamData): 내 로봇 번호, 패스 계획의 키커 번호"""
+        if msg.robot_id in (1, 2):
+            self.my_id = int(msg.robot_id)
+        self.read_kicker(msg)
+
+    def read_kicker(self, msg):
+        """패스 계획(coordination_valid)이 있으면 키커 번호 저장 (로봇 1이 정해서 두 로봇이 공유)"""
+        if msg.coordination_valid and msg.kicker_id in (1, 2):
+            self.kicker_id = int(msg.kicker_id)
+            self.kicker_time = self.get_clock().now()
+
+    def role(self):
+        """'kicker' / 'receiver' / None (내 번호나 패스 계획을 모르거나 1초 넘게 안 왔으면)"""
+        if self.my_id is None or self.kicker_time is None:
+            return None
+        if (self.get_clock().now() - self.kicker_time).nanoseconds * 1e-9 > 1.0:
+            return None
+        return 'kicker' if self.kicker_id == self.my_id else 'receiver'
 
     def teammate_now(self):
         """믿을 만한 다른 로봇 위치 (1초 넘게 안 왔으면 None)"""
@@ -448,13 +475,14 @@ class NavigationNode(Node):
             dt = 1.0 / self.rate   # 처음이거나 너무 오래 멈췄으면 기본 주기로
         self.last_step_time = t
 
-        # 다른 로봇: 바로 앞에 붙었으면 안전 정지, 양보하는 로봇이면 기다림
+        # 다른 로봇: 바로 앞에 붙었거나 양보해야 하면 기다림
+        #   패스 계획이 있으면 키커만 멈추고 리시버는 키커를 피해서 감 (둘 다 멈추면 겹쳐서 키커가 공을 못 찾음)
         mate = self.teammate_now()
         if mate is not None and len(self.path) >= 2:
             toward = look_ahead_point(self.path, self.robot, self.follower.carrot_points)
-            if (too_close(self.robot, toward, mate, self.stop_dist) or
-                    (self.yield_to_teammate and
-                     should_yield(self.robot, toward, mate, self.teammate_speed.speed, self.yield_dist))):
+            close = too_close(self.robot, toward, mate, self.stop_dist)
+            yield_needed = should_yield(self.robot, toward, mate, self.teammate_speed.speed, self.yield_dist)
+            if stop_for_teammate(self.role(), self.yield_to_teammate, close, yield_needed):
                 self.remain = path_remaining(self.path, self.robot)
                 self.publish(cmd, 'WAITING')
                 self.publish_debug(None)

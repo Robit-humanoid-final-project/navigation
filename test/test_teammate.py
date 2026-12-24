@@ -3,7 +3,7 @@ import math
 
 from robit_navigation.astar import GridPlanner
 from robit_navigation.nav_core import ControllerParams, PathFollower, normalize_angle
-from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_with_teammate,
+from robit_navigation.teammate import (stop_for_teammate, SpeedEstimator, look_ahead_point, plan_with_teammate,
                                       should_yield, too_close)
 
 ROBOT_R = 0.15
@@ -83,3 +83,16 @@ def test_safety_stop():
     assert too_close(me, toward, (0.4, 0.0))                  # 바로 앞에 붙음 -> 멈춤
     assert not too_close(me, toward, (0.0, 0.4))              # 옆 -> 그냥 감
     assert not too_close(me, toward, (0.8, 0.0))              # 충분히 멂
+
+
+def test_stop_for_teammate_roles():
+    # 키커: 가까우면 멈춤 (양보 설정과 상관없이)
+    assert stop_for_teammate('kicker', False, True, False)
+    assert stop_for_teammate('kicker', False, False, True)
+    assert not stop_for_teammate('kicker', False, False, False)
+    # 리시버: 절대 안 멈춤 (키커를 피해서 감)
+    assert not stop_for_teammate('receiver', True, True, True)
+    # 모름: 안전 정지는 둘 다, 양보는 yield_to_teammate 일 때만
+    assert stop_for_teammate(None, False, True, False)
+    assert not stop_for_teammate(None, False, False, True)
+    assert stop_for_teammate(None, True, False, True)
