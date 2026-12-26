@@ -2,7 +2,7 @@
 import math
 
 from robit_navigation.astar import GridPlanner
-from robit_navigation.nav_core import ControllerParams, PathFollower, normalize_angle
+from robit_navigation.nav_core import ControllerParams, GoalController, PathFollower, normalize_angle
 
 R = math.radians
 
@@ -149,3 +149,18 @@ def test_cmd_smoother():
     assert 0.1 < f < 0.3                                            # 30 -> 10 이 확 안 떨어짐
     assert s.step(0.0, 0.0, 0.5, 0.1)[0] == 0.0                     # 멈춤(앞 0)은 바로
     assert CmdSmoother(0.0).step(0.1, 0.0, 0.0, 0.1) == (0.1, 0.0, 0.0)   # tau 0 = 안 씀
+
+
+def test_angle_for_ui():
+    """UI 표시용 각도: 당근 따라갈 때·FAR 는 가려는 쪽 각도, ALIGN 은 최종 방향까지 각도, NEAR 는 None"""
+    p = ControllerParams()
+    f = PathFollower(p, 5)
+    path = [(0.1 * k, 1.0 * 0.1 * k) for k in range(40)]          # 45도 방향 경로
+    c = f.step((0.0, 0.0, 0.0), path, (3.9, 3.9, 0.0), 0.1)
+    assert c.angle is not None and abs(math.degrees(c.angle) - 45.0) < 3.0
+    g = GoalController(p)
+    c = g.step((0.0, 0.0, 0.0), (0.0, 0.0, math.radians(90)), 0.1)  # 위치 도착, 방향만 남음
+    assert abs(math.degrees(c.angle) - 90.0) < 1e-6
+    g = GoalController(p)
+    c = g.step((0.0, 0.0, 0.0), (p.near_dist * 0.8, 0.0, 0.0), 0.1)  # NEAR
+    assert c.angle is None

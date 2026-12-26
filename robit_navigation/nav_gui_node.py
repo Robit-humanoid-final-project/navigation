@@ -3,7 +3,7 @@
 
   왼쪽   필드: 로봇, 꼬깔, 공, 다른 로봇, A-star 경로, 위험 범위, 당근, 목표 (Localization 맵 그림 위에)
          + 패스 계획 (UDP TeamData): 킥 위치, 공이 굴러갈 길(점선), 공 도착 예상, 리시버 좌표와 바라볼 방향
-  오른쪽 위   로봇 기준 화면: 로봇이 바라보는 방향이 위쪽, 상태, 보행 명령(master2ik) 값
+  오른쪽 위   로봇 기준 화면: 로봇이 바라보는 방향이 위쪽, 상태, 보행 명령(master2ik) 값, 틀어진 각도·돌기/걷기
   오른쪽 아래 기록 (상태 바뀐 것)
 
 목표는 Taskplanner가 보냄 -> UI는 아무것도 안 보내고 보기만 함 (명령이 섞이지 않게)
@@ -262,6 +262,8 @@ class FieldView(QWidget):
             return (0 if mk.color.a < 0.5 and mk.type == Marker.CYLINDER else 1, rank)
 
         for (ns, _), mk in sorted(self.node.markers.items(), key=lambda kv: order(kv[1])):
+            if ns == 'turn_info':
+                continue        # 틀어짐·돌기/걷기는 지도에 안 그리고 로봇 기준 화면 글자로
             pos = mk.pose.position
             c = self.to_px(pos.x, pos.y)
             if mk.type in (Marker.CYLINDER, Marker.SPHERE):
@@ -431,6 +433,8 @@ class RobotView(QWidget):
             p.drawText(14, 76, f'로봇 ({robot[0]:+.2f}, {robot[1]:+.2f})  {math.degrees(robot[2]):+.0f}도')
         eta = self.node.eta
         p.drawText(14, 96, f'도착 예상 {eta:.1f} 초' if eta >= 0 else '도착 예상 -')
+        info = self.node.markers.get(('turn_info', 0))
+        p.drawText(14, 116, info.text if info is not None else '틀어짐 -   정지')
         p.setPen(QColor('#888888'))
         p.drawText(w - 170, 20, f'{self.node.name} 기준 화면')
         p.end()

@@ -196,6 +196,7 @@ class NavigationNode(Node):
         self.last_plan_time = None
         self.last_step_time = None
         self.last_status = ''
+        self.angle = None             # 가려는 쪽이 정면에서 벗어난 각도 (rad, UI 표시용)
         self.remain = 0.0
 
         self.apply_parameters()
@@ -491,6 +492,7 @@ class NavigationNode(Node):
                 return
 
         c = self.follower.step(self.robot, self.path, self.goal, dt)
+        self.angle = None if c.arrived else c.angle
         if c.arrived:
             self.smoother.reset()
         else:
@@ -509,6 +511,7 @@ class NavigationNode(Node):
         self.last_step_time = t
         self.follower.on_carrot = True      # 다시 경로가 생기면 따라가기를 처음부터
         c = self.follower.final.step(self.robot, self.goal, dt)
+        self.angle = None if c.arrived else c.angle
         if c.arrived:
             self.smoother.reset()
             self.publish(cmd, 'ARRIVED')
@@ -524,6 +527,7 @@ class NavigationNode(Node):
         # nav_enable 이 false면 보행 명령(master2ik)을 절대 보내지 않음
         if status != 'MOVING' and not walking:
             self.smoother.reset()       # 멈췄다가 다시 걸을 때는 0부터 부드럽게
+            self.angle = None
         if self.nav_enable and self.goal is not None:
             fp = self.follower.p
             x, y, yaw, _ = to_walk(cmd.linear.x, cmd.linear.y, cmd.angular.z,
@@ -645,6 +649,16 @@ class NavigationNode(Node):
             m.scale.z = 0.25    # 글자 높이 (m)
             m.text = f'MOVING {self.remain:.2f}m' if s == 'MOVING' else s
             arr.markers.append(m)
+
+        # 틀어진 각도 + 돌기/걷기 (UI 오른쪽 위 로봇 기준 화면에 글자로 표시, 지도에는 안 그림)
+        #   각도: 가려는 쪽이 정면에서 몇 도 벗어났나 (turn_in_place 넘으면 돌기, walk_again 안이면 걷기)
+        #   돌기/걷기: 이번에 보행으로 보낸 값 기준 (yaw 있으면 돌기, x·y 있으면 걷기)
+        x, y, yaw = self.last_walk
+        mode = '돌기' if yaw != 0.0 else ('걷기' if (x != 0.0 or y != 0.0) else '정지')
+        deg = '-' if self.angle is None else f'{abs(math.degrees(self.angle)):.0f}도'
+        m = self.make_marker('turn_info', 0, Marker.TEXT_VIEW_FACING, 1.0, 1.0, 1.0)
+        m.text = f'틀어짐 {deg}   {mode}'
+        arr.markers.append(m)
 
         self.debug_pub.publish(arr)
 

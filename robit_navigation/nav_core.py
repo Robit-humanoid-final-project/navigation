@@ -140,6 +140,7 @@ class Command:
     arrived: bool = False  # 도착했는지
     remain: float = 0.0    # 남은 거리 (m)
     carrot: tuple = None   # 이번에 향한 임시 목표 (화면 표시용)
+    angle: float = None    # 가려는 쪽이 정면에서 벗어난 각도 (rad, 화면 표시용). None = 각도 안 봄 (NEAR)
 
 
 def to_walk(front, left, turn, max_move, max_side, max_turn, ik_max_x, ik_max_y, ik_max_yaw):
@@ -259,6 +260,7 @@ class ForwardWalk:
     def __init__(self, params):
         self.p = params
         self.turning = False
+        self.err = 0.0            # 마지막으로 본 각도 (화면 표시용)
 
     def reset(self):
         self.turning = False
@@ -271,6 +273,7 @@ class ForwardWalk:
         """
         p = self.p
         err = math.atan2(left, front)                 # 그 점이 정면에서 몇 도 벗어났나
+        self.err = err
         if not self.turning and abs(err) > p.turn_in_place:
             self.turning = True
         elif self.turning and abs(err) < p.walk_again:
@@ -360,6 +363,7 @@ class GoalController:
             self.set_mode('FAR')
             cmd.front, cmd.left, cmd.turn = self.walk.step(
                 front, left, self.front_pid, self.left_pid, self.turn_pid, dt, True)
+            cmd.angle = self.walk.err
         elif dist >= p.tol_dist * (1.5 if self.mode == 'ALIGN' else 1.0):
             # 가깝다: 옆걸음·작은 뒷걸음으로 위치만 맞추기 (회전은 위치 맞춘 뒤 ALIGN 에서)
             # (ALIGN 중이면 허용 거리의 1.5배를 벗어날 때만 다시 NEAR: 경계에서 회전<->걷기가 자꾸 안 바뀌게)
@@ -373,6 +377,7 @@ class GoalController:
                 self.reset()
                 self.mode = 'ALIGN'
             cmd.turn = self.turn_pid.update(final_turn, dt, True, p.max_turn)
+            cmd.angle = final_turn
         return cmd
 
 
@@ -445,8 +450,8 @@ class PathFollower:
         front, left = field_to_robot(robot, path[c][0], path[c][1])
         # 앞 속도는 목표까지 남은 경로 길이로 정함
         f, l, t = self.walk.step(front, left, self.front_pid, self.left_pid, self.turn_pid, dt, False, remain)
-        return self.check_motion(robot, Command(front=f, left=l, turn=t, remain=remain, carrot=tuple(path[c])),
-                                 path[c])
+        return self.check_motion(robot, Command(front=f, left=l, turn=t, remain=remain, carrot=tuple(path[c]),
+                                                angle=self.walk.err), path[c])
 
     def check_motion(self, robot, cmd, target, look_time=1.0):
         """
