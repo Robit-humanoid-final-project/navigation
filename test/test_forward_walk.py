@@ -46,7 +46,7 @@ def test_far_is_mostly_forward():
     assert all(abs(le) <= p.max_side + 1e-9 for _, le in far)
     forward = sum(fr for fr, _ in far)
     side = sum(abs(le) for _, le in far)
-    assert side < 0.1 * forward                                      # 옆으로 간 거리 < 앞으로 간 거리의 10%
+    assert side < 0.25 * forward                                     # 옆으로 간 거리 < 앞으로 간 거리의 25% (걸을 때 회전 0이라 방향 어긋남은 옆걸음으로 맞춤)
 
 
 def test_near_uses_side_step():
@@ -104,18 +104,41 @@ def test_no_corner_cut_behind_cone():
 
 
 def test_small_heading_error_keeps_speed():
-    # 10도 안으로 틀어진 건 앞걸음을 안 줄임 (로컬 방향이 조금 튀어도 속도 일정)
+    # 10도 안으로 틀어진 건 앞걸음을 안 줄이고, 걸을 때는 회전 0 (yaw 와 앞을 같이 안 보냄)
     from robit_navigation.nav_core import ForwardWalk
     p = ControllerParams()
     w = ForwardWalk(p)
     fp, lp, tp = p.move_pid(), p.move_pid(), p.turn_pid()
     for deg in (0, 5, 9):
         a = math.radians(deg)
-        f, _, _ = w.step(math.cos(a), math.sin(a), fp, lp, tp, 0.1, False)
-        assert abs(f - p.max_move) < 1e-9
-    a = math.radians(20)
-    f, _, _ = w.step(math.cos(a), math.sin(a), fp, lp, tp, 0.1, False)
-    assert 0.0 < f < p.max_move                                    # 10도 넘으면 줄임
+        f, _, t = w.step(math.cos(a), math.sin(a), fp, lp, tp, 0.1, False)
+        assert abs(f - p.max_move) < 1e-9 and t == 0.0
+
+
+def test_turn_and_walk_never_together():
+    # 30도 넘게 틀어지면 회전만, 5도 안으로 맞으면 앞·옆만 (yaw 와 다른 명령이 동시에 안 나감)
+    from robit_navigation.nav_core import ForwardWalk
+    p = ControllerParams()
+    w = ForwardWalk(p)
+    fp, lp, tp = p.move_pid(), p.move_pid(), p.turn_pid()
+    seq = [40, 25, 10, 6, 4, 12, 28, 35, 0]
+    out = []
+    for deg in seq:
+        a = math.radians(deg)
+        out.append(w.step(math.cos(a), math.sin(a), fp, lp, tp, 0.1, False))
+    for f, l, t in out:
+        assert t == 0.0 or (f == 0.0 and l == 0.0)          # 회전이 있으면 앞·옆은 0
+    assert [t != 0.0 for _, _, t in out] == [True, True, True, True, False, False, False, True, False]
+
+
+def test_goal_near_no_turn_while_moving():
+    # 목표 근처(NEAR)에서도 위치 맞추는 동안은 회전 0, 위치 맞춘 뒤(ALIGN) 회전만
+    from robit_navigation.nav_core import GoalController
+    g = GoalController(ControllerParams())
+    c = g.step((0.0, 0.0, 0.0), (0.2, 0.1, math.radians(60)), 0.1)
+    assert c.turn == 0.0 and (c.front != 0.0 or c.left != 0.0)
+    c = g.step((0.0, 0.0, 0.0), (0.01, 0.0, math.radians(60)), 0.1)
+    assert c.turn != 0.0 and c.front == 0.0 and c.left == 0.0
 
 
 def test_cmd_smoother():

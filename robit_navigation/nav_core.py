@@ -116,7 +116,7 @@ class ControllerParams:
     tol_yaw: float = math.radians(10.0)   # 허용 각도 (rad)
     # 앞걸음 위주 (휴머노이드는 옆걸음·뒷걸음이 느리고 잘 넘어짐)
     turn_in_place: float = math.radians(30.0)   # 가려는 쪽이 이 각도보다 벗어나면 제자리 회전
-    walk_again: float = math.radians(15.0)      # 이 각도보다 작아지면 다시 걷기 (떨림 방지)
+    walk_again: float = math.radians(5.0)      # 이 각도보다 작아지면 다시 걷기 (떨림 방지)
     slow_down: float = math.radians(10.0)       # 이 각도 안으로 틀어진 건 앞걸음을 안 줄임 (로컬 방향이 조금 튀어도 속도 일정)
     near_dist: float = 0.3         # 목표가 이 거리 안이면 마지막 방향 보면서 옆걸음으로 맞춤 (m)
     max_side: float = 0.05         # 멀 때 옆걸음 최대 (m/s)
@@ -219,7 +219,7 @@ class CmdSmoother:
     명령 부드럽게 (Bit-Bots smoothing_tau 와 같은 방식, 지수 이동 평균)
     - 새 명령을 바로 쓰지 않고 이전 명령과 섞음: tau 초 지나면 새 값의 63% 만큼 바뀜
       -> 방향이 조금 튀어도 앞 30 -> 10 처럼 확 떨어지지 않고 천천히 바뀜 (보행이 덜 휘청임)
-    - 앞·옆이 0이 되는 것(멈춤, 제자리 회전, 꼬깔 앞 정지)과 방향이 바뀌는 것은 바로 적용 (안전)
+    - 0이 되는 것(멈춤, 제자리 회전, 회전 끝)과 방향이 바뀌는 것은 바로 적용 (안전, 회전과 걷기가 안 겹치게)
     - tau = 0 이면 안 씀
     """
 
@@ -238,8 +238,8 @@ class CmdSmoother:
         a = 1.0 - math.exp(-dt / self.tau)
         out = []
         for k, (n, o) in enumerate(zip(new, self.last)):
-            if k < 2 and (n == 0.0 or n * o < 0.0):
-                out.append(n)                     # 앞·옆: 멈춤이나 방향 바뀜은 바로
+            if n == 0.0 or n * o < 0.0:
+                out.append(n)                     # 멈춤이나 방향 바뀜은 바로 (회전도: 걷기로 바뀔 때 yaw 가 안 남게)
             else:
                 out.append(o + a * (n - o))
         self.last = tuple(out)
@@ -251,7 +251,8 @@ class ForwardWalk:
     앞걸음 위주로 한 점을 향해 걷기
     - 그 점이 정면에서 turn_in_place 보다 벗어나 있으면: 제자리에서 돌기만 (앞·옆 0)
     - walk_again 보다 정면에 가까워지면 다시 걷기 (두 값을 다르게 해서 경계에서 떨지 않게)
-    - 걸을 때: 앞 속도는 정면에서 slow_down 보다 벗어난 만큼 줄이고, 옆걸음은 max_side, 뒷걸음은 max_back 까지만
+    - 걸을 때: 회전은 0 (yaw 를 앞·옆과 같이 보내면 보행이 크게 흔들려서, 돌기와 걷기를 완전히 나눔)
+      앞 속도는 정면에서 slow_down 보다 벗어난 만큼 줄이고, 옆걸음은 max_side, 뒷걸음은 max_back 까지만
       (slow_down 안쪽은 안 줄임: 로컬 방향이 몇 도씩 튀어도 앞 속도가 출렁이지 않게)
     """
 
@@ -274,26 +275,27 @@ class ForwardWalk:
             self.turning = True
         elif self.turning and abs(err) < p.walk_again:
             self.turning = False
-        turn = turn_pid.update(err, dt, False, p.max_turn)
         if self.turning:
             front_pid.reset()                         # 서 있는 동안 I가 쌓이지 않게
             left_pid.reset()
-            return 0.0, 0.0, turn
+            return 0.0, 0.0, turn_pid.update(err, dt, False, p.max_turn)   # 돌기: 회전만
+        turn_pid.reset()
         # 정면에서 slow_down 보다 벗어난 만큼 천천히 (turn_in_place 에서 0)
         over = max(0.0, abs(err) - p.slow_down)
         scale = max(0.0, 1.0 - over / max(p.turn_in_place - p.slow_down, 1e-6))
         f = max(-p.max_back, front_pid.update(front if speed_dist is None else speed_dist,
                                               dt, use_i, p.max_move) * scale)
         l = left_pid.update(left, dt, use_i, p.max_side)
-        return f, l, turn
+        return f, l, 0.0                              # 걷기: 앞·옆만 (회전 0)
 
 
 class GoalController:
     """
     목표 위치까지 PID로 이동하고 도착을 판단
       FAR   (near_dist 보다 멂): 앞걸음 위주로 목표 점을 향해 걷기
-      NEAR  (near_dist 안)     : 마지막 방향으로 몸을 돌리면서 옆걸음·작은 뒷걸음으로 위치 맞추기
-      ALIGN (위치 도착)         : 제자리에서 마지막 방향 맞추기
+      NEAR  (near_dist 안)     : 옆걸음·작은 뒷걸음으로 위치만 맞추기 (회전 0)
+      ALIGN (위치 도착)         : 제자리에서 마지막 방향 맞추기 (회전만)
+    yaw 를 앞·옆과 같이 보내면 보행이 크게 흔들려서, 위치 먼저 맞추고 방향은 나중에 맞춤
     도착 래치: 한 번 도착하면 위치가 조금 흔들려도 다시 안 움직임 (허용 범위의 latch 배를 벗어날 때만 다시)
       -> 랜드마크가 안 보여 내 위치가 흔들릴 때 목표 근처에서 잔발·제자리 회전을 반복하지 않게
          (RoboCup Bit-Bots reached_goal 의 latching, ROS latch_xy_goal_tolerance 와 같은 생각)
@@ -350,17 +352,21 @@ class GoalController:
             return cmd
         self.latched = False          # 많이 밀렸음: 다시 움직여서 맞춤
 
-        if dist >= p.near_dist:
+        # NEAR 에 들어오면 near_dist 의 1.5배를 벗어나야 FAR 로 돌아감
+        # (경계에서 로컬이 흔들리면 FAR 회전 <-> NEAR 걷기가 0.1초마다 바뀌어서 보행이 흔들림)
+        near_out = p.near_dist * (1.5 if self.mode in ('NEAR', 'ALIGN') else 1.0)
+        if dist >= near_out:
             # 멀다: 목표 쪽으로 몸을 돌리고 앞으로 (I로 미끄러짐 때문에 남는 거리까지 없앰)
             self.set_mode('FAR')
             cmd.front, cmd.left, cmd.turn = self.walk.step(
                 front, left, self.front_pid, self.left_pid, self.turn_pid, dt, True)
-        elif dist >= p.tol_dist:
-            # 가깝다: 마지막 방향을 보면서 옆걸음·작은 뒷걸음으로 위치 맞추기
+        elif dist >= p.tol_dist * (1.5 if self.mode == 'ALIGN' else 1.0):
+            # 가깝다: 옆걸음·작은 뒷걸음으로 위치만 맞추기 (회전은 위치 맞춘 뒤 ALIGN 에서)
+            # (ALIGN 중이면 허용 거리의 1.5배를 벗어날 때만 다시 NEAR: 경계에서 회전<->걷기가 자꾸 안 바뀌게)
             self.set_mode('NEAR')
             cmd.front = max(-p.max_back, self.front_pid.update(front, dt, True, p.max_move))
             cmd.left = self.left_pid.update(left, dt, True, p.max_side_near)
-            cmd.turn = self.turn_pid.update(final_turn, dt, False, p.max_turn)
+            cmd.turn = 0.0
         else:
             # 위치는 도착: 제자리에서 최종 방향만 맞춘다 (I로 남는 각도까지 없앰)
             if self.mode != 'ALIGN':
