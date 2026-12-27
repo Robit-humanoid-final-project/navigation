@@ -32,6 +32,7 @@ Ubuntu 24.04 + ROS2 Jazzy 기준.
 | `master2ik` | humanoid_interfaces/Master2IkMsg | 보냄 (보행) | 보행 명령. 속도를 비율로 바꿈: x_length = (앞 속도 / max_move) x ik_max_x, y·yaw도 같음. flag 1 걷기, 0 멈춤. **nav_enable = true일 때만 보냄** (false면 하나도 안 보냄, 멈추기는 Taskplanner) |
 | `nav_path` | nav_msgs/Path | 보냄 | A-star 경로 (UI 표시용) |
 | `nav_debug` | visualization_msgs/MarkerArray | 보냄 | 목표, 꼬깔·공 위험 범위, 당근, 상태 글자 (UI 표시용) |
+| `nav_obstacles` | geometry_msgs/PoseArray | 보냄 | 기억한 꼬깔 필드 좌표 (TP 킥 판단용, 고개 숙여도 유지). 항상 보냄 |
 
 좌표: 필드 기준 = 원점 필드 가운데, 앞(상대 골대 쪽) +x, 왼쪽 +y, 반시계 + / 단위 m, rad
 

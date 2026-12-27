@@ -242,9 +242,9 @@ def test_memory_hold_when_head_down():
                                             max_unseen_time=0.3, near_keep_dist=2.0, near_keep_time=30.0))
     robot = (0.0, 0.0, 0.0)
     m.update_field(robot, [(2.0, 0.0)], 0.0)            # 앞 2m 꼬깔 봄
-    for k in range(1, 100):                              # 10초 동안 고개 숙임 (안 보임)
-        m.update_field(robot, [], 0.1 * k, hold=True)
-    assert m.confirmed() == [(2.0, 0.0)]
+    for k in range(1, 100):                              # 10초 동안 고개 숙임: 안 보이고, 엉뚱한 게 보임
+        m.update_field(robot, [(0.5, 0.1 * (k % 7))], 0.1 * k, hold=True)
+    assert m.confirmed() == [(2.0, 0.0)]                 # 원래 꼬깔만 그대로, 엉뚱한 건 안 쌓임
     m.update_field(robot, [], 10.2)                      # 고개 듦: 0.2초 안 보임 -> 아직 유지
     assert len(m.confirmed()) == 1
     m.update_field(robot, [], 10.7)                      # 카메라 앞인데 0.5초 넘게 안 보임 -> 지움
