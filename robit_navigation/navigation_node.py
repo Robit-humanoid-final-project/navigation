@@ -64,9 +64,10 @@ from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_wi
                                       should_yield, stop_for_teammate, too_close)
 from robit_navigation.nav_core import (CmdSmoother, ControllerParams, PathFollower, limit_walk, path_remaining,
                                      read_walking_parm, to_walk)
-from robit_navigation.obstacle_memory import ObstacleMemory, ObstacleMemoryParams
+from robit_navigation.obstacle_memory import nearest_cones, ObstacleMemory, ObstacleMemoryParams
 
 FRAME = 'map'
+MAX_FEEDBACK_CONES = 3     # nav_feedback 으로 보내는 꼬깔 최대 개수 (로봇에서 가까운 순서)
 # 상태 글자 -> NavFeedback.status 숫자 (팀 약속: 0 idle, 1 moving, 2 reached, 3 no path)
 STATUS_CODE = {'IDLE': 0, 'MOVING': 1, 'WAITING': 1, 'ARRIVED': 2, 'BLOCKED': 3, 'NO_POSE': 3}
 
@@ -597,10 +598,11 @@ class NavigationNode(Node):
             eta = -1.0
         fb = NavFeedback(status=STATUS_CODE[status], eta_seconds=float(eta))
         # 고개 숙인 동안(vision_mode 2, 3)만: 숙이기 직전에 기억한 꼬깔 전역 좌표 (x, y) 리스트
-        #   (tp가 공 앞에서 고개 숙이고 킥 판단할 때 쓰라고). 평소에는 빈 리스트
+        #   (tp가 공 앞에서 고개 숙이고 킥 판단할 때 쓰라고). 평소에는 빈 리스트. 로봇에서 가까운 순서로 최대 3개
         #   humanoid_interfaces 의 NavFeedback 에 obstacles 칸이 아직 없으면 안 넣음 (빌드 전이어도 안 죽게)
         if self.feedback_has_obstacles and self.vision_mode in (2, 3):
-            fb.obstacles = [Point(x=float(x), y=float(y), z=0.0) for x, y, _ in self.obstacles]
+            cones = nearest_cones(self.robot, self.obstacles, MAX_FEEDBACK_CONES)
+            fb.obstacles = [Point(x=float(x), y=float(y), z=0.0) for x, y, _ in cones]
         self.feedback_pub.publish(fb)
         if status != self.last_status:      # 상태가 바뀔 때만 화면에 출력
             self.get_logger().info(f'상태: {status}')

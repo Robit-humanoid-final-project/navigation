@@ -249,3 +249,12 @@ def test_memory_hold_when_head_down():
     assert len(m.confirmed()) == 1
     m.update_field(robot, [], 10.7)                      # 카메라 앞인데 0.5초 넘게 안 보임 -> 지움
     assert m.confirmed() == []
+
+
+def test_nearest_cones():
+    """nav_feedback 용: 로봇에서 가까운 3개만, 가까운 순서"""
+    from robit_navigation.obstacle_memory import nearest_cones
+    cones = [(4.0, 0.0, 0.1), (1.0, 0.0, 0.1), (3.0, 0.0, 0.1), (2.0, 0.0, 0.1)]
+    assert [c[0] for c in nearest_cones((0.0, 0.0, 0.0), cones, 3)] == [1.0, 2.0, 3.0]
+    assert len(nearest_cones((0.0, 0.0, 0.0), cones[:2], 3)) == 2
+    assert len(nearest_cones(None, cones, 3)) == 3

@@ -38,6 +38,13 @@ class ObstacleMemoryParams:
     field_half_y: float = 0.0               # 필드 절반 폭 (m)
 
 
+def nearest_cones(robot, cones, n):
+    """cones [(x, y, ...), ...] 중 로봇에서 가까운 순서로 최대 n개. 로봇 위치를 모르면 앞에서부터 n개"""
+    if robot is None:
+        return list(cones)[:n]
+    return sorted(cones, key=lambda c: math.hypot(c[0] - robot[0], c[1] - robot[1]))[:n]
+
+
 class ObstacleMemory:
     def __init__(self, params=None):
         self.p = params or ObstacleMemoryParams()
