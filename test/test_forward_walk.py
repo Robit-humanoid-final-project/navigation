@@ -193,3 +193,50 @@ def test_arrive_inside_big_tolerance_before_path_end():
     assert c.arrived and c.front == 0.0 and c.left == 0.0 and c.turn == 0.0
     c = f.step((1.0, 0.0, 0.0), path, (3.0, 0.0, 0.0), 0.1)   # 2m 남음 -> 래치(1.5m) 밖 -> 다시 감
     assert not c.arrived
+
+
+# ---------------- 30도 근처 무한 반복 방지 ----------------
+def _loop_params():
+    return ControllerParams(turn_in_place=math.radians(30.0), walk_again=math.radians(10.0),
+                            slow_down=math.radians(10.0))
+
+
+def _path_from(deg, n=30):
+    a = math.radians(deg)
+    return [(0.1 * k * math.cos(a), 0.1 * k * math.sin(a)) for k in range(n)]
+
+
+def test_keep_turning_when_goal_shifts_a_little():
+    f = PathFollower(_loop_params())
+    for k, deg in enumerate([32, 27, 31, 28] * 5):
+        path = _path_from(deg)
+        if k:
+            f.reset(keep_turn=True)      # 매번 목표가 조금 바뀜
+        c = f.step((0.0, 0.0, 0.0), path, (*path[-1], 0.0), 0.1)
+        assert c.front == 0.0 and c.turn > 0.5
+
+
+def test_keep_turning_when_carrot_and_final_goal_swap():
+    f = PathFollower(_loop_params())
+    for k, deg in enumerate([32, 27, 31, 28] * 5):
+        path = _path_from(deg, 30 if k % 2 else 5)       # 5점: 최종 목표로, 30점: 당근 따라가기
+        c = f.step((0.0, 0.0, 0.0), path, (*path[-1], 0.0), 0.1)
+        assert c.front == 0.0 and c.turn > 0.5
+
+
+def test_cancel_stops_turning():
+    f = PathFollower(_loop_params())
+    path = _path_from(32)
+    f.step((0.0, 0.0, 0.0), path, (*path[-1], 0.0), 0.1)
+    f.reset()
+    assert f.walk.turning is False
+
+
+def test_turn_until_walk_again():
+    f = PathFollower(_loop_params())
+    seen = []
+    for deg in (32, 27, 20, 11, 9, 20, 29):
+        path = _path_from(deg)
+        f.step((0.0, 0.0, 0.0), path, (*path[-1], 0.0), 0.1)
+        seen.append(f.walk.turning)
+    assert seen == [True, True, True, True, False, False, False]

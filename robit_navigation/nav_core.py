@@ -331,7 +331,8 @@ class GoalController:
     def set_mode(self, mode):
         if self.mode != mode:
             self.turn_pid.reset()     # 회전 오차의 뜻이 바뀌므로 초기화
-            self.walk.reset()
+            if mode != 'FAR':         # FAR 로 바뀔 때는 돌던 중이면 계속 돌기
+                self.walk.reset()
             self.mode = mode
 
     def in_tolerance(self, robot, goal):
@@ -421,17 +422,19 @@ class PathFollower:
         self.front_pid = self.p.move_pid()       # 경로 중간: 당근 따라가기 (I 안 씀)
         self.left_pid = self.p.move_pid()
         self.turn_pid = self.p.turn_pid()
-        self.walk = ForwardWalk(self.p)
+        self.walk = self.final.walk              # 돌기/걷기 상태는 하나로 같이 씀 (당근 <-> 최종 목표로 바뀌어도 돌던 건 계속)
         self.carrot_points = carrot_points       # 몇 개 앞의 점을 당근으로 쓸지 (m가 아니라 개수)
         self.line_free = line_free               # (a, b) -> 직선으로 가도 안전한지 (None = 검사 안 함)
         self.on_carrot = False
 
-    def reset(self):
+    def reset(self, keep_turn=False):
+        """keep_turn: True면 돌던 중일 때 계속 돌기 (목표가 바뀌어도 walk_again 안에 들어올 때까지)"""
+        turning = self.walk.turning
         self.final.reset()
+        self.walk.turning = turning and keep_turn
         self.front_pid.reset()
         self.left_pid.reset()
         self.turn_pid.reset()
-        self.walk.reset()
         self.on_carrot = False
 
     def step(self, robot, path, goal, dt):
@@ -457,7 +460,9 @@ class PathFollower:
         if c >= n - 1 and free((rx, ry), goal[:2]):
             # 당근이 경로 끝에 닿음 -> 최종 목표로 정확히 이동 + 방향 맞추기
             if self.on_carrot:
+                turning = self.walk.turning
                 self.final.reset()
+                self.walk.turning = turning      # 돌던 중이면 계속 돌기
                 self.on_carrot = False
             cmd = self.final.step(robot, goal, dt)
             cmd.remain = remain
@@ -469,7 +474,6 @@ class PathFollower:
             self.front_pid.reset()
             self.left_pid.reset()
             self.turn_pid.reset()
-            self.walk.reset()
             self.on_carrot = True
         # 당근까지 직선이 꼬깔 범위를 지나면 당근을 한 칸씩 가까이 당김 (최소 바로 다음 점)
         c = min(c, n - 1)

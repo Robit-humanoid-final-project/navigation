@@ -340,7 +340,8 @@ class NavigationNode(Node):
             return
         self.goal = goal
         self.need_replan = True
-        self.follower.reset()    # 새 목표: PID에 쌓인 값(I)과 이전 오차(D)를 지움
+        # 새 목표: PID에 쌓인 값(I)과 이전 오차(D)를 지움. 돌던 중이면 계속 돌기 (목표가 흔들릴 때 돌기<->걷기 무한 반복 방지)
+        self.follower.reset(keep_turn=True)
         self.get_logger().info(f'새 목표: ({goal[0]:.2f}, {goal[1]:.2f}), {math.degrees(goal[2]):.0f}도')
 
     def cancel(self):
