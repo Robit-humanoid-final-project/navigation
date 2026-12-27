@@ -63,9 +63,10 @@ class ObstacleMemory:
         """경로 계획에 쓰는 꼬깔 [(x, y), ...] (필드 기준) = min_hits 번 이상 본 것"""
         return [(t['x'], t['y']) for t in self.tracks if t['hits'] >= self.p.min_hits]
 
-    def update_field(self, robot, seen, now):
+    def update_field(self, robot, seen, now, hold=False):
         """
         robot: 지금 내 위치 (x, y, yaw), seen: 이번에 보인 꼬깔 [(x, y), ...] (필드 기준)
+        hold: True면 아무것도 안 지우고 시간도 멈춤 (카메라가 아래를 볼 때: 앞쪽 꼬깔이 안 보이는 게 당연함)
         반환: 계획에 쓰는 꼬깔 목록이 바뀌었으면 True (경로를 다시 짜야 함)
         """
         before = self.confirmed()
@@ -93,6 +94,14 @@ class ObstacleMemory:
                 # 처음 보는 꼬깔: 새로 기억 (아직 1번만 봐서 진짜로는 인정 안 함)
                 self.tracks.append({'x': fx, 'y': fy, 'hits': 1, 'last_seen': now})
                 updated.add(len(self.tracks) - 1)
+
+        if hold:
+            # 고개 숙인 동안: 안 지우고, 안 보인 시간도 안 셈 (고개 들면 그때부터 다시 셈)
+            for t in self.tracks:
+                t['last_seen'] = now
+            after = self.confirmed()
+            return len(before) != len(after) or any(
+                math.hypot(a[0] - b[0], a[1] - b[1]) > 0.10 for a, b in zip(before, after))
 
         # 2. 지우기: 카메라 앞인데 forget_time 동안 안 보임,
         #           카메라 밖 + 로봇 가까이(near_keep_dist)면 near_keep_time 동안 안 보임,

@@ -55,7 +55,7 @@ from geometry_msgs.msg import Point, PoseStamped, Twist
 from std_msgs.msg import Empty
 from nav_msgs.msg import Path
 from visualization_msgs.msg import Marker, MarkerArray
-from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, TeamData, WorldModel
+from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, TeamData, VSCommand, WorldModel
 
 from robit_navigation.astar import GridPlanner
 from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_with_teammate,
@@ -134,7 +134,7 @@ STARTUP_ONLY = {
     'forget_time': 0.5,       # 카메라 앞인데 이만큼 안 보이면 지움 (s). 비전이 프레임 절반은 놓쳐서 0이면 진짜 꼬깔도 지워짐
     'cone_smoothing': 1.0,     # 다시 받으면 위치를 얼마나 새 값 쪽으로 옮길지 (1 = 새 값으로 바로 바꿈, 0.3 = 30%만)
     'max_unseen_time': 0.3,   # 카메라 밖이어도 이만큼 다시 안 보이면 지움 (s), 0 = 안 지움 (유령 꼬깔 방지)
-    'near_keep_dist': 1.0,     # 카메라 밖이어도 로봇에서 이 거리 안 꼬깔은 (m)
+    'near_keep_dist': 2.0,     # 카메라 밖이어도 로봇에서 이 거리 안 꼬깔은 (m)
     'near_keep_time': 30.0,     # 이만큼 기억 (s). 옆·뒤로 빠진 진짜 꼬깔 유지, 0 = 안 씀
     # 보행 담당 yaml. '' = 우리 패키지 config/walking_parm.yaml. 없으면 위 ik_max 값 사용
     'walking_parm_file': '',
@@ -179,6 +179,7 @@ class NavigationNode(Node):
         self.left_only = False     # True: RIGHT 진영 금지 (Ready), NavCommand.forbid_right_half
         self.avoid_ball = True     # True: 공을 장애물로 피함, NavCommand.avoid_ball
         self.localized = True      # world_model.is_localized
+        self.vision_mode = 1       # tp가 보낸 카메라 모드 (2, 3 = 고개 숙임 -> 꼬깔 안 지움)
         self.tol = (None, None)    # 이번 목표의 허용 거리·각도 (None = 기본값)
         self.ball = None           # 공 위치 (x, y) (필드 기준), 모르면 None
         self.teammate = None       # 다른 로봇 위치 (x, y) (필드 기준), 모르면 None
@@ -212,6 +213,7 @@ class NavigationNode(Node):
         self.create_subscription(TeamData, '/Team2Data', self.on_teammate, 10)   # UDP로 받은 다른 로봇 정보
         self.create_subscription(TeamData, '/TeamData', self.on_own_team, 10)    # 우리 tp가 UDP로 보내는 값
         self.create_subscription(Empty, 'nav_clear_cones', self.on_clear_cones, 10)
+        self.create_subscription(VSCommand, 'vision_command', self.on_vision_command, 10)  # tp -> 카메라 (고개 숙임 여부)
         # 보내기
         self.walk_pub = self.create_publisher(Master2IkMsg, 'master2ik', 10)
         self.feedback_pub = self.create_publisher(NavFeedback, 'nav_feedback', 10)
@@ -348,9 +350,16 @@ class NavigationNode(Node):
             self.ball = ball
         # 꼬깔: 지금 보이는 것만 오니까 기억해서 씀
         now = self.get_clock().now().nanoseconds * 1e-9
-        if self.memory.update_field(self.robot, [(p.x, p.y) for p in msg.obstacles], now):
+        #   카메라가 아래를 보는 동안(vision_mode 2, 3)은 앞쪽 꼬깔이 안 보이는 게 당연하니 하나도 안 지움
+        head_down = self.vision_mode in (2, 3)
+        if self.memory.update_field(self.robot, [(p.x, p.y) for p in msg.obstacles], now, hold=head_down):
             self.need_replan = True     # 꼬깔이 새로 보이거나 사라지면 바로 다시 계획
         self.obstacles = [(x, y, self.cone_radius) for x, y in self.memory.confirmed()]
+
+    def on_vision_command(self, msg):
+        """tp가 카메라에 보내는 명령: 1 평소(앞 보기), 2 공 정렬·3 킥 때 가까운 공 찾기 (둘 다 고개 70도 숙임)
+        바뀔 때만 오므로 마지막 값을 기억"""
+        self.vision_mode = msg.vision_mode
 
     def on_clear_cones(self, _msg):
         """꼬깔 기억 지우기 (지금 보이는 것부터 다시 기억)"""

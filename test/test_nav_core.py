@@ -234,3 +234,18 @@ def test_close_cone_not_in_view():
     mem.update_field(robot, [(0.6, 0.0), (2.0, 0.0)], 0.0)
     mem.update_field(robot, [], 0.1)
     assert mem.confirmed() == [(0.6, 0.0)]       # 2m 꼬깔은 카메라 앞인데 안 보여서 지움, 0.6m 는 남김
+
+
+def test_memory_hold_when_head_down():
+    """고개 숙인 동안(hold)은 카메라 앞 꼬깔이 안 보여도 안 지우고, 고개 들면 그때부터 다시 셈"""
+    m = ObstacleMemory(ObstacleMemoryParams(min_hits=1, forget_time=0.5, view_min_range=1.0,
+                                            max_unseen_time=0.3, near_keep_dist=2.0, near_keep_time=30.0))
+    robot = (0.0, 0.0, 0.0)
+    m.update_field(robot, [(2.0, 0.0)], 0.0)            # 앞 2m 꼬깔 봄
+    for k in range(1, 100):                              # 10초 동안 고개 숙임 (안 보임)
+        m.update_field(robot, [], 0.1 * k, hold=True)
+    assert m.confirmed() == [(2.0, 0.0)]
+    m.update_field(robot, [], 10.2)                      # 고개 듦: 0.2초 안 보임 -> 아직 유지
+    assert len(m.confirmed()) == 1
+    m.update_field(robot, [], 10.7)                      # 카메라 앞인데 0.5초 넘게 안 보임 -> 지움
+    assert m.confirmed() == []
