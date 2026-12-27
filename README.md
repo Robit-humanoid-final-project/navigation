@@ -28,11 +28,10 @@ Ubuntu 24.04 + ROS2 Jazzy 기준.
 | `world_model` | humanoid_interfaces/WorldModel | 받음 (Localization) | `robot_pose`, `ball_pose`·`ball_detected`, `obstacles` (지금 보이는 꼬깔, 기억해서 씀), `is_localized` (아직 미구현이라 `require_localized: False`) |
 | `/Team2Data` | humanoid_interfaces/TeamData | 받음 (UDP) | 우리 팀 다른 로봇 위치 (`robot_x`, `robot_y`). 경기 중(READY/SET/PLAYING)이고 (0, 0)이 아닐 때만 씀 |
 | `nav_clear_cones` | std_msgs/Empty | 받음 | 꼬깔 기억 지우기 (`ros2 topic pub --once /nav_clear_cones std_msgs/msg/Empty`) |
-| `nav_feedback` | humanoid_interfaces/NavFeedback | 보냄 (Taskplanner) | `status` 0 대기 / 1 이동 중 / 2 도착 / 3 길 없음·위치 모름, `eta_seconds` 도착 예상 시간 (남은 경로 / 최대 속도, 길 없음 -1) |
+| `nav_feedback` | humanoid_interfaces/NavFeedback | 보냄 (Taskplanner) | `status` 0 대기 / 1 이동 중 / 2 도착 / 3 길 없음·위치 모름, `eta_seconds` 도착 예상 시간 (남은 경로 / 최대 속도, 길 없음 -1), `obstacles` 기억한 꼬깔 전역 좌표 (x, y) 리스트 (TP 킥 판단용, 고개 숙여도 유지) |
 | `master2ik` | humanoid_interfaces/Master2IkMsg | 보냄 (보행) | 보행 명령. 속도를 비율로 바꿈: x_length = (앞 속도 / max_move) x ik_max_x, y·yaw도 같음. flag 1 걷기, 0 멈춤. **nav_enable = true일 때만 보냄** (false면 하나도 안 보냄, 멈추기는 Taskplanner) |
 | `nav_path` | nav_msgs/Path | 보냄 | A-star 경로 (UI 표시용) |
 | `nav_debug` | visualization_msgs/MarkerArray | 보냄 | 목표, 꼬깔·공 위험 범위, 당근, 상태 글자 (UI 표시용) |
-| `nav_obstacles` | geometry_msgs/PoseArray | 보냄 | 기억한 꼬깔 필드 좌표 (TP 킥 판단용, 고개 숙여도 유지). 항상 보냄 |
 
 좌표: 필드 기준 = 원점 필드 가운데, 앞(상대 골대 쪽) +x, 왼쪽 +y, 반시계 + / 단위 m, rad
 

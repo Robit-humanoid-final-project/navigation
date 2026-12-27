@@ -26,6 +26,7 @@
                  status            : 0 대기(IDLE) / 1 이동 중(MOVING, 다른 로봇 기다리는 중 포함)
                                      / 2 도착(ARRIVED) / 3 길 없음(BLOCKED, 위치 모름)
                  eta_seconds       : 도착 예상 시간 (s) = 남은 경로 길이 / max_move. 도착 0, 길 없음 -1
+                 obstacles         : 기억한 꼬깔 전역 좌표 (x, y) 리스트 (tp 킥 판단용, 고개 숙여도 유지)
   master2ik      humanoid_interfaces/Master2IkMsg  -> 보행 (ik_walk)
                  x_length, y_length, yaw = 내 속도를 비율로 바꾼 값 (to_walk)
                    예) 앞 속도가 max_move 면 x_length = ik_max_x, 절반이면 ik_max_x 의 절반
@@ -35,7 +36,6 @@
                  false면 하나도 안 보냄 -> 로봇 멈추기는 Taskplanner(또는 UI Stop)가 master2ik flag 0 으로
   nav_path       nav_msgs/Path                    A-star 경로 (화면 표시용)
   nav_debug      visualization_msgs/MarkerArray   목표, 꼬깔·공 위험 범위, 당근, 상태 글자 (화면 표시용)
-  nav_obstacles  geometry_msgs/PoseArray          기억한 꼬깔 필드 좌표 (tp 킥 판단용, 고개 숙여도 유지), 항상 보냄
 
 공 바로 앞에서 킥 위치 맞추기(킥 정렬)는 Taskplanner가 맡음 (그동안 nav_enable = false)
 
@@ -52,7 +52,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ament_index_python.packages import get_package_share_directory
 from rcl_interfaces.msg import SetParametersResult
-from geometry_msgs.msg import Point, Pose, PoseArray, PoseStamped, Twist
+from geometry_msgs.msg import Point, PoseStamped, Twist
 from std_msgs.msg import Empty
 from nav_msgs.msg import Path
 from visualization_msgs.msg import Marker, MarkerArray
@@ -218,9 +218,11 @@ class NavigationNode(Node):
         # 보내기
         self.walk_pub = self.create_publisher(Master2IkMsg, 'master2ik', 10)
         self.feedback_pub = self.create_publisher(NavFeedback, 'nav_feedback', 10)
+        self.feedback_has_obstacles = 'obstacles' in NavFeedback.get_fields_and_field_types()
+        if not self.feedback_has_obstacles:
+            self.get_logger().warn('NavFeedback 에 obstacles 칸이 없음 -> 꼬깔 좌표는 안 보냄 (humanoid_interfaces 다시 빌드 필요)')
         self.path_pub = self.create_publisher(Path, 'nav_path', 10)
         self.debug_pub = self.create_publisher(MarkerArray, 'nav_debug', 10)
-        self.cones_pub = self.create_publisher(PoseArray, 'nav_obstacles', 10)   # 기억한 꼬깔 (tp 킥 판단용)
         # 반복 (기본 0.1초마다)
         self.create_timer(1.0 / self.rate, self.loop)
 
@@ -357,21 +359,6 @@ class NavigationNode(Node):
         if self.memory.update_field(self.robot, [(p.x, p.y) for p in msg.obstacles], now, hold=head_down):
             self.need_replan = True     # 꼬깔이 새로 보이거나 사라지면 바로 다시 계획
         self.obstacles = [(x, y, self.cone_radius) for x, y in self.memory.confirmed()]
-        self.publish_cones()
-
-    def publish_cones(self):
-        """기억한 꼬깔 전부 (필드 좌표, m) -> nav_obstacles
-        지금 보이는 것 + 카메라 밖에서 기억 중인 것 + 고개 숙인 동안 멈춰 둔 것
-        nav_enable 과 상관없이 항상 보냄 (tp가 공 앞에서 고개 숙이고 킥 판단할 때 쓰라고)"""
-        msg = PoseArray()
-        msg.header.frame_id = FRAME
-        msg.header.stamp = self.get_clock().now().to_msg()
-        for x, y, _ in self.obstacles:
-            p = Pose()
-            p.position.x, p.position.y = float(x), float(y)
-            p.orientation.w = 1.0
-            msg.poses.append(p)
-        self.cones_pub.publish(msg)
 
     def on_vision_command(self, msg):
         """tp가 카메라에 보내는 명령: 1 평소(앞 보기), 2 공 정렬·3 킥 때 가까운 공 찾기 (둘 다 고개 70도 숙임)
@@ -383,7 +370,6 @@ class NavigationNode(Node):
         self.memory.clear()
         self.obstacles = []
         self.need_replan = True
-        self.publish_cones()
         self.get_logger().info('꼬깔 기억 지움')
 
     def on_teammate(self, msg):
@@ -588,7 +574,13 @@ class NavigationNode(Node):
             eta = 0.0
         else:
             eta = -1.0
-        self.feedback_pub.publish(NavFeedback(status=STATUS_CODE[status], eta_seconds=float(eta)))
+        fb = NavFeedback(status=STATUS_CODE[status], eta_seconds=float(eta))
+        # 기억한 꼬깔 전역 좌표 (x, y) 리스트: 지금 보이는 것 + 카메라 밖에서 기억 중인 것 + 고개 숙인 동안 멈춰 둔 것
+        #   (tp가 공 앞에서 고개 숙이고 킥 판단할 때 쓰라고. 상태와 같이 항상 보냄)
+        #   humanoid_interfaces 의 NavFeedback 에 obstacles 칸이 아직 없으면 안 넣음 (빌드 전이어도 안 죽게)
+        if self.feedback_has_obstacles:
+            fb.obstacles = [Point(x=float(x), y=float(y), z=0.0) for x, y, _ in self.obstacles]
+        self.feedback_pub.publish(fb)
         if status != self.last_status:      # 상태가 바뀔 때만 화면에 출력
             self.get_logger().info(f'상태: {status}')
             self.last_status = status
