@@ -141,7 +141,7 @@ STARTUP_ONLY = {
     # 보행 담당 yaml. '' = 우리 패키지 config/walking_parm.yaml. 없으면 위 ik_max 값 사용
     'walking_parm_file': '',
     # 몸이 크게 흔들리면 잠깐 회전만 0, x·y 는 유지 (/Imu pitch·roll, 도). 걷는 중(MOVING)일 때만
-    'imu_guard': True,         # False = 안 씀
+    'imu_guard': False,         # False = 안 씀
     'imu_window': 2.0,         # 평소 기울기 = 최근 이만큼(s)의 평균
     'imu_jump_deg': 25.0,      # 평균에서 이만큼 넘게 벗어나면 회전 0 (rosbag 걷는 중 99.9%가 17~20도 안)
     'imu_calm_time': 1.0,      # 최소 이만큼(s) 회전 0. 그동안 다시 안 넘으면 끝
