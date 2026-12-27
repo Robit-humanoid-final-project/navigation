@@ -140,12 +140,12 @@ STARTUP_ONLY = {
     'near_keep_time': 30.0,     # 이만큼 기억 (s). 옆·뒤로 빠진 진짜 꼬깔 유지, 0 = 안 씀
     # 보행 담당 yaml. '' = 우리 패키지 config/walking_parm.yaml. 없으면 위 ik_max 값 사용
     'walking_parm_file': '',
-    # 몸이 크게 흔들리면 잠깐 제자리걸음 (/Imu pitch·roll, 도). 걷는 중(MOVING)일 때만
+    # 몸이 크게 흔들리면 잠깐 회전만 0, x·y 는 유지 (/Imu pitch·roll, 도). 걷는 중(MOVING)일 때만
     'imu_guard': True,         # False = 안 씀
     'imu_window': 2.0,         # 평소 기울기 = 최근 이만큼(s)의 평균
-    'imu_jump_deg': 25.0,      # 평균에서 이만큼 넘게 벗어나면 제자리걸음 (rosbag 걷는 중 99.9%가 17~20도 안)
-    'imu_calm_time': 1.0,      # 이만큼(s) 다시 안 넘으면 다시 걷기
-    'imu_max_hold': 3.0,       # 이것보다 오래 제자리걸음이면 평소 기울기를 새로 잡고 다시 걷기
+    'imu_jump_deg': 25.0,      # 평균에서 이만큼 넘게 벗어나면 회전 0 (rosbag 걷는 중 99.9%가 17~20도 안)
+    'imu_calm_time': 1.0,      # 최소 이만큼(s) 회전 0. 그동안 다시 안 넘으면 끝
+    'imu_max_hold': 3.0,       # 회전 0은 길어도 이만큼(s). 넘으면 평소 기울기를 새로 잡고 끝냄
 }
 
 
@@ -371,11 +371,11 @@ class NavigationNode(Node):
         self.obstacles = [(x, y, self.cone_radius) for x, y in self.memory.confirmed()]
 
     def on_imu(self, msg):
-        """/Imu pitch, roll -> 몸이 크게 흔들리는지 (ImuGuard). 흔들리면 publish 에서 제자리걸음"""
+        """/Imu pitch, roll -> 몸이 크게 흔들리는지 (ImuGuard). 흔들리면 publish 에서 회전만 0"""
         was = self.imu_guard.shaky
         now = self.get_clock().now().nanoseconds * 1e-9
         if self.imu_guard.update(float(msg.pitch), float(msg.roll), now) != was:
-            self.get_logger().info('흔들림 -> 제자리걸음' if self.imu_guard.shaky else '흔들림 멈춤 -> 다시 걷기')
+            self.get_logger().info('흔들림 -> 회전 멈춤 (yaw 0)' if self.imu_guard.shaky else '흔들림 끝 -> 다시 회전 가능')
 
     def on_vision_command(self, msg):
         """tp가 카메라에 보내는 명령: 1 평소(앞 보기), 2 공 정렬·3 킥 때 가까운 공 찾기 (둘 다 고개 70도 숙임)
@@ -580,9 +580,9 @@ class NavigationNode(Node):
             dt = min(now - self.last_walk_time, 0.5) if self.last_walk_time is not None else 0.0
             x, y, yaw, flag = limit_walk(self.last_walk, (x, y, yaw), self.walk_rate, dt)
             if status == 'MOVING' and self.imu_guard.shaky:
-                # 몸이 크게 흔들림: 걷기는 멈추지 않고(flag 1) 제자리걸음. 다시 걸을 때 0부터 천천히 올라감
-                x, y, yaw, flag = 0.0, 0.0, 0.0, 1.0
-                self.smoother.reset()
+                # 몸이 크게 흔들림: 회전만 0, x·y 와 flag 는 그대로 (최소 imu_calm_time 초)
+                #   제자리 회전 중이었으면 0, 0, 0, flag 1. 끝나면 yaw 는 0부터 천천히 올라감
+                yaw = 0.0
             self.last_walk, self.last_walk_time = (x, y, yaw), now
             self.walk_pub.publish(Master2IkMsg(x_length=x, y_length=y, yaw=yaw, flag=flag))
         else:
@@ -709,7 +709,7 @@ class NavigationNode(Node):
         x, y, yaw = self.last_walk
         mode = '돌기' if yaw != 0.0 else ('걷기' if (x != 0.0 or y != 0.0) else '정지')
         if self.last_status == 'MOVING' and self.imu_guard.shaky:
-            mode = '흔들림 제자리'
+            mode = '흔들림 회전 멈춤'
         deg = '-' if self.angle is None else f'{abs(math.degrees(self.angle)):.0f}도'
         m = self.make_marker('turn_info', 0, Marker.TEXT_VIEW_FACING, 1.0, 1.0, 1.0)
         m.text = f'틀어짐 {deg}   {mode}'

@@ -1,11 +1,11 @@
 """
-몸이 크게 흔들리면 잠깐 제자리걸음 (ImuGuard)
+몸이 크게 흔들리면 잠깐 회전 멈춤 (ImuGuard)
 
   /Imu 의 pitch, roll (도) 을 최근 window 초 동안 평균 내서 평소 기울기로 씀
   지금 값이 평균에서 jump_deg 넘게 벗어나면 -> 흔들림 (shaky = True)
-    -> 내비게이션이 걷는 중(MOVING)이면 보행에 x 0, y 0, yaw 0, flag 1 (제자리걸음) 을 보냄
-  calm_time 초 동안 다시 jump_deg 를 안 넘으면 -> 다시 걷기 (shaky = False)
-  max_hold 초 넘게 흔들림이 이어지면 평소 기울기를 새로 잡고 다시 걷기 (계속 멈춰 있지 않게)
+    -> 내비게이션이 걷는 중(MOVING)이면 yaw 만 0 으로 보냄 (x, y, flag 는 그대로)
+  calm_time 초 동안 다시 jump_deg 를 안 넘으면 -> 끝 (shaky = False), 그래서 최소 calm_time 초는 유지
+  max_hold 초 넘게 흔들림이 이어지면 평소 기울기를 새로 잡고 끝냄 (계속 회전을 막지 않게)
 
   IMU 오류로 잠깐 튀는 값은 버림 (rosbag: 0.05초쯤 roll 이 딱 ±90, pitch 180 으로 튐)
     - |pitch| 또는 |roll| 이 glitch_deg 넘음
@@ -70,5 +70,5 @@ class ImuGuard:
             self.hist.append((t, pitch, roll))
 
         if self.shaky and t - self.last_jump >= self.calm_time:
-            self.shaky = False                        # calm_time 동안 안 넘음 -> 다시 걷기
+            self.shaky = False                        # calm_time 동안 안 넘음 -> 끝
         return self.shaky
