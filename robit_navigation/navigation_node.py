@@ -26,7 +26,7 @@
                  status            : 0 대기(IDLE) / 1 이동 중(MOVING, 다른 로봇 기다리는 중 포함)
                                      / 2 도착(ARRIVED) / 3 길 없음(BLOCKED, 위치 모름)
                  eta_seconds       : 도착 예상 시간 (s) = 남은 경로 길이 / max_move. 도착 0, 길 없음 -1
-                 obstacles         : 기억한 꼬깔 전역 좌표 (x, y) 리스트 (tp 킥 판단용, 고개 숙여도 유지)
+                 obstacles         : 고개 숙인 동안(vision_mode 2, 3)만 기억한 꼬깔 전역 좌표 (x, y) 리스트, 평소엔 빈 리스트 (tp 킥 판단용)
   master2ik      humanoid_interfaces/Master2IkMsg  -> 보행 (ik_walk)
                  x_length, y_length, yaw = 내 속도를 비율로 바꾼 값 (to_walk)
                    예) 앞 속도가 max_move 면 x_length = ik_max_x, 절반이면 ik_max_x 의 절반
@@ -575,10 +575,10 @@ class NavigationNode(Node):
         else:
             eta = -1.0
         fb = NavFeedback(status=STATUS_CODE[status], eta_seconds=float(eta))
-        # 기억한 꼬깔 전역 좌표 (x, y) 리스트: 지금 보이는 것 + 카메라 밖에서 기억 중인 것 + 고개 숙인 동안 멈춰 둔 것
-        #   (tp가 공 앞에서 고개 숙이고 킥 판단할 때 쓰라고. 상태와 같이 항상 보냄)
+        # 고개 숙인 동안(vision_mode 2, 3)만: 숙이기 직전에 기억한 꼬깔 전역 좌표 (x, y) 리스트
+        #   (tp가 공 앞에서 고개 숙이고 킥 판단할 때 쓰라고). 평소에는 빈 리스트
         #   humanoid_interfaces 의 NavFeedback 에 obstacles 칸이 아직 없으면 안 넣음 (빌드 전이어도 안 죽게)
-        if self.feedback_has_obstacles:
+        if self.feedback_has_obstacles and self.vision_mode in (2, 3):
             fb.obstacles = [Point(x=float(x), y=float(y), z=0.0) for x, y, _ in self.obstacles]
         self.feedback_pub.publish(fb)
         if status != self.last_status:      # 상태가 바뀔 때만 화면에 출력
