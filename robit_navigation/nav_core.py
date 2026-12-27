@@ -334,6 +334,13 @@ class GoalController:
             self.walk.reset()
             self.mode = mode
 
+    def in_tolerance(self, robot, goal):
+        """지금 도착 범위 안인지 (거리·방향 둘 다, 이미 도착했으면 래치 배수까지) -> step 이 arrived 를 돌려줄 상태"""
+        p = self.p
+        k = p.latch if (self.latched and p.latch > 0.0) else 1.0
+        dist = math.hypot(goal[0] - robot[0], goal[1] - robot[1])
+        return dist < k * p.tol_dist and abs(normalize_angle(goal[2] - robot[2])) < k * p.tol_yaw
+
     def step(self, robot, goal, dt):
         """robot, goal: (x, y, yaw)  [m, m, rad]"""
         p = self.p
@@ -435,6 +442,14 @@ class PathFollower:
         # 1. 가장 가까운 경로 점 찾기, 남은 경로 길이
         nearest = min(range(n), key=lambda k: math.hypot(path[k][0] - rx, path[k][1] - ry))
         remain = path_remaining(path, robot)
+
+        # 이미 도착 범위 안이면 경로 끝까지 안 가고 바로 도착 처리
+        #   (허용 범위가 큰 목표, 예: 리시버 0.75m. TP는 0.75m 안이면 도착으로 보고 패스를 차므로 그때 같이 멈춤)
+        if self.final.in_tolerance(robot, goal):
+            self.on_carrot = False
+            cmd = self.final.step(robot, goal, dt)
+            cmd.remain = remain
+            return cmd
 
         # 2. 몇 개 앞의 점 = 당근
         c = nearest + self.carrot_points

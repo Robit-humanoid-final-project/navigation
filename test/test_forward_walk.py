@@ -180,3 +180,16 @@ def test_arrived_walks_into_inner_circle():
     assert c.arrived and c.front == 0.0 and c.left == 0.0
     c = g.step((-0.40, 0.0, 0.0), goal, 0.1)           # 래치 밖 -> 다시 움직임
     assert not c.arrived
+
+
+def test_arrive_inside_big_tolerance_before_path_end():
+    """허용 범위가 크면(리시버 0.75m) 경로 끝까지 안 가도 범위 안에 들어오는 순간 도착"""
+    p = ControllerParams()
+    p.tol_dist, p.tol_yaw = 0.75, 0.45
+    p.stop_ratio = 1.0
+    f = PathFollower(p, 5)
+    path = [(0.1 * k, 0.0) for k in range(31)]                 # 3m 직선, 목표 (3, 0)
+    c = f.step((2.4, 0.0, 0.1), path, (3.0, 0.0, 0.0), 0.1)   # 0.6m 남음, 방향 6도
+    assert c.arrived and c.front == 0.0 and c.left == 0.0 and c.turn == 0.0
+    c = f.step((1.0, 0.0, 0.0), path, (3.0, 0.0, 0.0), 0.1)   # 2m 남음 -> 래치(1.5m) 밖 -> 다시 감
+    assert not c.arrived
