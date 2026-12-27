@@ -81,8 +81,10 @@ TUNABLE = {
     'tol_dist': 0.15,          # 기본 허용 거리 (m), NavCommand.pos_tolerance 가 0 이하일 때
     'tol_yaw_deg': 15.0,       # 기본 허용 각도 (도), NavCommand.theta_tolerance 가 0 이하일 때
     'arrive_latch': 2.0,       # 도착 래치: 한 번 도착하면 허용 범위의 이 배수를 벗어나기 전까지 안 움직임 (0 = 안 씀)
+    'arrive_stop_ratio': 0.5,  # ARRIVED 떠도 허용 거리의 이 배수 안까지 더 걸어 들어가서 멈춤 (15cm면 7.5cm, 방향은 그대로)
+                               # 리시버는 안 씀: ARRIVED 뜨면 바로 멈춤 (키커가 패스하니까 서서 기다려야 함)
     # 앞걸음 위주 (휴머노이드는 옆걸음·뒷걸음이 느리고 잘 넘어짐)
-    'turn_in_place_deg': 30.0, # 가려는 쪽이 이 각도보다 벗어나면 멈추고 제자리 회전 (회전만 보냄). 작으면 로컬 흔들림에 돌기<->걷기가 자꾸 바뀜
+    'turn_in_place_deg': 20.0, # 가려는 쪽이 이 각도보다 벗어나면 멈추고 제자리 회전 (회전만 보냄). 작으면 로컬 흔들림에 돌기<->걷기가 자꾸 바뀜
     'walk_again_deg': 10.0,     # 이 각도보다 작아지면 다시 걷기 (걸을 때는 회전 0, 방향 어긋남은 옆걸음으로 맞춤)
     'slow_down_deg': 10.0,     # 속도 유지 각도: 이 각도 안으로 틀어진 건 앞걸음을 안 줄임 (로컬 방향이 조금 튀어도 속도 일정)
     'cmd_smoothing_tau': 0.2,  # 명령 부드럽게: 새 명령이 63% 반영되는 시간 (s), 0 = 안 씀 (Bit-Bots smoothing_tau)
@@ -254,7 +256,9 @@ class NavigationNode(Node):
             turn_in_place=math.radians(p('turn_in_place_deg')),
             walk_again=math.radians(p('walk_again_deg')), slow_down=math.radians(p('slow_down_deg')),
             near_dist=p('near_dist'), max_side=p('max_side'),
-            max_side_near=p('max_side_near'), max_back=p('max_back'), latch=p('arrive_latch'))
+            max_side_near=p('max_side_near'), max_back=p('max_back'), latch=p('arrive_latch'),
+            stop_ratio=p('arrive_stop_ratio'))
+        self.stop_ratio = p('arrive_stop_ratio')     # 리시버가 아닐 때 쓰는 값 (set_stop_ratio)
         self.cone_radius = p('cone_radius')
         self.replan_period = p('replan_period')
         self.keep_side_cost = p('keep_side_cost')
@@ -387,6 +391,10 @@ class NavigationNode(Node):
             self.kicker_id = int(msg.kicker_id)
             self.kicker_time = self.get_clock().now()
 
+    def set_stop_ratio(self):
+        """리시버면 ARRIVED 뜨는 순간 멈춤(1.0), 아니면 허용 거리의 arrive_stop_ratio 안까지 들어가서 멈춤"""
+        self.follower.p.stop_ratio = 1.0 if self.role() == 'receiver' else self.stop_ratio
+
     def role(self):
         """'kicker' / 'receiver' / None (내 번호나 패스 계획을 모르거나 1초 넘게 안 왔으면)"""
         if self.my_id is None or self.kicker_time is None:
@@ -491,15 +499,16 @@ class NavigationNode(Node):
                 self.publish_debug(None)
                 return
 
+        self.set_stop_ratio()
         c = self.follower.step(self.robot, self.path, self.goal, dt)
         self.angle = None if c.arrived else c.angle
-        if c.arrived:
-            self.smoother.reset()
+        if c.arrived and c.front == 0.0 and c.left == 0.0 and c.turn == 0.0:
+            self.smoother.reset()       # 안쪽 원까지 들어와서 멈춤
         else:
-            # 명령 부드럽게 (값이 확 튀지 않게, 멈춤은 바로)
+            # 명령 부드럽게 (값이 확 튀지 않게, 멈춤은 바로). ARRIVED 여도 안쪽 원 밖이면 계속 걸음
             cmd.linear.x, cmd.linear.y, cmd.angular.z = self.smoother.step(c.front, c.left, c.turn, dt)
         self.remain = c.remain
-        self.publish(cmd, 'ARRIVED' if c.arrived else 'MOVING')
+        self.publish(cmd, 'ARRIVED' if c.arrived else 'MOVING', walking=c.arrived)
         self.publish_debug(None if c.arrived else c.carrot)
 
     def walk_straight(self, cmd):
@@ -510,11 +519,15 @@ class NavigationNode(Node):
             dt = 1.0 / self.rate
         self.last_step_time = t
         self.follower.on_carrot = True      # 다시 경로가 생기면 따라가기를 처음부터
+        self.set_stop_ratio()
         c = self.follower.final.step(self.robot, self.goal, dt)
         self.angle = None if c.arrived else c.angle
         if c.arrived:
-            self.smoother.reset()
-            self.publish(cmd, 'ARRIVED')
+            if c.front == 0.0 and c.left == 0.0 and c.turn == 0.0:
+                self.smoother.reset()   # 안쪽 원까지 들어와서 멈춤
+            else:
+                cmd.linear.x, cmd.linear.y, cmd.angular.z = self.smoother.step(c.front, c.left, c.turn, dt)
+            self.publish(cmd, 'ARRIVED', walking=True)
         else:
             cmd.linear.x, cmd.linear.y, cmd.angular.z = self.smoother.step(c.front, c.left, c.turn, dt)
             self.remain = c.remain

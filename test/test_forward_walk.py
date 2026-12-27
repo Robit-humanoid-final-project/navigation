@@ -164,3 +164,19 @@ def test_angle_for_ui():
     g = GoalController(p)
     c = g.step((0.0, 0.0, 0.0), (p.near_dist * 0.8, 0.0, 0.0), 0.1)  # NEAR
     assert c.angle is None
+
+
+def test_arrived_walks_into_inner_circle():
+    """ARRIVED 떠도 허용 거리 절반(안쪽 원)까지는 위치만 더 맞추고, 들어오면 멈춤. 멈춘 뒤엔 래치 범위 안이면 계속 멈춤"""
+    p = ControllerParams()
+    p.tol_dist = 0.15
+    g = GoalController(p)
+    goal = (0.0, 0.0, 0.0)
+    c = g.step((-0.12, 0.0, 0.0), goal, 0.1)           # 15cm 안, 7.5cm 밖
+    assert c.arrived and c.front > 0.0 and c.turn == 0.0
+    c = g.step((-0.05, 0.0, 0.0), goal, 0.1)           # 7.5cm 안 -> 멈춤
+    assert c.arrived and c.front == 0.0 and c.left == 0.0 and c.turn == 0.0
+    c = g.step((-0.12, 0.0, 0.0), goal, 0.1)           # 다시 밀려도 래치(30cm) 안이면 계속 멈춤
+    assert c.arrived and c.front == 0.0 and c.left == 0.0
+    c = g.step((-0.40, 0.0, 0.0), goal, 0.1)           # 래치 밖 -> 다시 움직임
+    assert not c.arrived

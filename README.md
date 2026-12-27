@@ -84,7 +84,7 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
 
 | 상황 | 걷는 방법 |
 |---|---|
-| 가려는 쪽이 정면에서 30도(`turn_in_place_deg`)보다 벗어남 | 제자리 회전 (15도 `walk_again_deg` 밑으로 오면 다시 걷기) |
+| 가려는 쪽이 정면에서 20도(`turn_in_place_deg`)보다 벗어남 | 제자리 회전 (10도 `walk_again_deg` 밑으로 오면 다시 걷기) |
 | 거의 정면 | 앞으로 걷기, 옆걸음은 최대 `max_side` 0.05 m/s |
 | 목표 0.3m(`near_dist`) 안 | 마지막 방향을 보면서 옆걸음(`max_side_near` 0.15)·작은 뒷걸음(`max_back` 0.05)으로 맞춤 |
 | 위치 도착 | 제자리에서 마지막 방향 맞추기 → ARRIVED |
@@ -95,7 +95,7 @@ ros2 launch robit_navigation robot.launch.py gui:=false       # UI 없이 (Taskp
 
 **앞 속도 안 출렁이게** (Bit-Bots `controller.py` 참고)
 - 경로 따라갈 때 앞 속도는 **목표까지 남은 경로 길이** × Kp 이동으로 정함 → 멀리 있으면 계속 최대(보행 x 30)
-- 정면에서 `slow_down_deg`(10도) 안으로 틀어진 건 앞 속도를 안 줄임 → 로컬 방향이 몇 도씩 튀어도 x 일정. 10도부터 줄여서 30도에서 0 (제자리 회전)
+- 정면에서 `slow_down_deg`(10도) 안으로 틀어진 건 앞 속도를 안 줄임 → 로컬 방향이 몇 도씩 튀어도 x 일정. 10도부터 줄여서 20도에서 0 (제자리 회전)
 - 명령 부드럽게(`cmd_smoothing_tau` 0.2초, 0 = 안 씀): 새 명령을 이전 명령과 섞어서 30 → 10 처럼 확 안 떨어짐. 멈춤(앞·옆 0)은 바로 적용
 - 시뮬레이션 (로컬 방향 ±5도 튐): 멀리서 x 평균 25 → 30, 0.1초마다 바뀌는 양 평균 4.0 → 0.3, 도착 시간 20초 → 17초
 

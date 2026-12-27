@@ -123,6 +123,7 @@ class ControllerParams:
     max_side_near: float = 0.15    # 가까울 때 옆걸음 최대 (m/s)
     max_back: float = 0.05         # 뒷걸음 최대 (m/s)
     latch: float = 2.0             # 도착 래치: 한 번 도착하면 허용 범위의 이 배수를 벗어나기 전까지 계속 도착 (0 = 안 씀)
+    stop_ratio: float = 0.5        # 도착(ARRIVED)해도 허용 거리의 이 배수 안까지 더 걸어 들어간 뒤 멈춤 (1 = 도착하자마자 멈춤)
 
     def move_pid(self):
         return Pid(self.kp_move, self.ki_move, self.kd_move, self.i_limit_move, self.d_alpha)
@@ -137,7 +138,7 @@ class Command:
     front: float = 0.0     # 앞 속도 (m/s), 앞 + / 뒤 -
     left: float = 0.0      # 왼쪽 속도 (m/s), 왼쪽 + / 오른쪽 -
     turn: float = 0.0      # 회전 속도 (rad/s), 반시계 +
-    arrived: bool = False  # 도착했는지
+    arrived: bool = False  # 도착했는지 (도착해도 안쪽 원까지는 front/left 가 있을 수 있음)
     remain: float = 0.0    # 남은 거리 (m)
     carrot: tuple = None   # 이번에 향한 임시 목표 (화면 표시용)
     angle: float = None    # 가려는 쪽이 정면에서 벗어난 각도 (rad, 화면 표시용). None = 각도 안 봄 (NEAR)
@@ -312,11 +313,13 @@ class GoalController:
         self.walk = ForwardWalk(self.p)
         self.mode = None
         self.latched = False      # 도착한 뒤 계속 도착 상태인지 (새 목표가 오면 reset 으로 풂)
+        self.settled = False      # 안쪽 원(허용 거리 x stop_ratio)까지 들어가서 멈췄는지
 
     def reset(self):
         """새 목표: PID 초기화 + 도착 래치 풂"""
         self.reset_control()
         self.latched = False
+        self.settled = False
 
     def reset_control(self):
         self.front_pid.reset()
@@ -345,15 +348,26 @@ class GoalController:
         # 최종 방향까지 돌아야 할 각도 (목표 - 현재)
         final_turn = normalize_angle(gyaw - robot[2])
 
-        # 도착 판단: 거리와 방향 둘 다 허용 범위 안
+        # 도착 판단: 거리와 방향 둘 다 허용 범위 안 -> ARRIVED
         #   이미 도착했으면(래치) 허용 범위의 latch 배 안이면 계속 도착 (위치 흔들림으로 다시 움직이지 않게)
+        #   도착해도 바로 멈추지 않고, 허용 거리의 stop_ratio 배(안쪽 원) 안까지 위치만 더 맞춘 뒤 멈춤 (방향은 그대로)
+        #   한 번 멈추면(settled) 래치 범위를 벗어나기 전까지 계속 멈춤
         k = p.latch if (self.latched and p.latch > 0.0) else 1.0
         if dist < k * p.tol_dist and abs(final_turn) < k * p.tol_yaw:
-            cmd.arrived = True        # 정지 명령 (front, left, turn 모두 0)
-            self.reset_control()
+            cmd.arrived = True
             self.latched = True
+            if self.settled or dist < p.stop_ratio * p.tol_dist:
+                self.settled = True       # 정지 명령 (front, left, turn 모두 0)
+                self.reset_control()
+                return cmd
+            if self.mode != 'INNER':      # 안쪽 원까지: 옆걸음·작은 뒷걸음으로 위치만 (회전 0)
+                self.reset_control()
+                self.mode = 'INNER'
+            cmd.front = max(-p.max_back, self.front_pid.update(front, dt, True, p.max_move))
+            cmd.left = self.left_pid.update(left, dt, True, p.max_side_near)
             return cmd
         self.latched = False          # 많이 밀렸음: 다시 움직여서 맞춤
+        self.settled = False
 
         # NEAR 에 들어오면 near_dist 의 1.5배를 벗어나야 FAR 로 돌아감
         # (경계에서 로컬이 흔들리면 FAR 회전 <-> NEAR 걷기가 0.1초마다 바뀌어서 보행이 흔들림)
