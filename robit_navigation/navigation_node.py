@@ -56,9 +56,10 @@ from geometry_msgs.msg import Point, PoseStamped, Twist
 from std_msgs.msg import Empty
 from nav_msgs.msg import Path
 from visualization_msgs.msg import Marker, MarkerArray
-from humanoid_interfaces.msg import Master2IkMsg, NavCommand, NavFeedback, TeamData, VSCommand, WorldModel
+from humanoid_interfaces.msg import ImuMsg, Master2IkMsg, NavCommand, NavFeedback, TeamData, VSCommand, WorldModel
 
 from robit_navigation.astar import GridPlanner
+from robit_navigation.imu_guard import ImuGuard
 from robit_navigation.teammate import (SpeedEstimator, look_ahead_point, plan_with_teammate,
                                       should_yield, stop_for_teammate, too_close)
 from robit_navigation.nav_core import (CmdSmoother, ControllerParams, PathFollower, limit_walk, path_remaining,
@@ -139,6 +140,12 @@ STARTUP_ONLY = {
     'near_keep_time': 30.0,     # 이만큼 기억 (s). 옆·뒤로 빠진 진짜 꼬깔 유지, 0 = 안 씀
     # 보행 담당 yaml. '' = 우리 패키지 config/walking_parm.yaml. 없으면 위 ik_max 값 사용
     'walking_parm_file': '',
+    # 몸이 크게 흔들리면 잠깐 제자리걸음 (/Imu pitch·roll, 도). 걷는 중(MOVING)일 때만
+    'imu_guard': True,         # False = 안 씀
+    'imu_window': 2.0,         # 평소 기울기 = 최근 이만큼(s)의 평균
+    'imu_jump_deg': 25.0,      # 평균에서 이만큼 넘게 벗어나면 제자리걸음 (rosbag 걷는 중 99.9%가 17~20도 안)
+    'imu_calm_time': 1.0,      # 이만큼(s) 다시 안 넘으면 다시 걷기
+    'imu_max_hold': 3.0,       # 이것보다 오래 제자리걸음이면 평소 기울기를 새로 잡고 다시 걷기
 }
 
 
@@ -215,6 +222,8 @@ class NavigationNode(Node):
         self.create_subscription(TeamData, '/TeamData', self.on_own_team, 10)    # 우리 tp가 UDP로 보내는 값
         self.create_subscription(Empty, 'nav_clear_cones', self.on_clear_cones, 10)
         self.create_subscription(VSCommand, 'vision_command', self.on_vision_command, 10)  # tp -> 카메라 (고개 숙임 여부)
+        if p('imu_guard'):
+            self.create_subscription(ImuMsg, 'Imu', self.on_imu, 10)                       # 몸 흔들림 (pitch, roll)
         # 보내기
         self.walk_pub = self.create_publisher(Master2IkMsg, 'master2ik', 10)
         self.feedback_pub = self.create_publisher(NavFeedback, 'nav_feedback', 10)
@@ -265,6 +274,7 @@ class NavigationNode(Node):
             max_side_near=p('max_side_near'), max_back=p('max_back'), latch=p('arrive_latch'),
             stop_ratio=p('arrive_stop_ratio'))
         self.stop_ratio = p('arrive_stop_ratio')     # 리시버가 아닐 때 쓰는 값 (set_stop_ratio)
+        self.imu_guard = ImuGuard(p('imu_window'), p('imu_jump_deg'), p('imu_calm_time'), p('imu_max_hold'))
         self.cone_radius = p('cone_radius')
         self.replan_period = p('replan_period')
         self.keep_side_cost = p('keep_side_cost')
@@ -359,6 +369,13 @@ class NavigationNode(Node):
         if self.memory.update_field(self.robot, [(p.x, p.y) for p in msg.obstacles], now, hold=head_down):
             self.need_replan = True     # 꼬깔이 새로 보이거나 사라지면 바로 다시 계획
         self.obstacles = [(x, y, self.cone_radius) for x, y in self.memory.confirmed()]
+
+    def on_imu(self, msg):
+        """/Imu pitch, roll -> 몸이 크게 흔들리는지 (ImuGuard). 흔들리면 publish 에서 제자리걸음"""
+        was = self.imu_guard.shaky
+        now = self.get_clock().now().nanoseconds * 1e-9
+        if self.imu_guard.update(float(msg.pitch), float(msg.roll), now) != was:
+            self.get_logger().info('흔들림 -> 제자리걸음' if self.imu_guard.shaky else '흔들림 멈춤 -> 다시 걷기')
 
     def on_vision_command(self, msg):
         """tp가 카메라에 보내는 명령: 1 평소(앞 보기), 2 공 정렬·3 킥 때 가까운 공 찾기 (둘 다 고개 70도 숙임)
@@ -562,6 +579,10 @@ class NavigationNode(Node):
             now = self.get_clock().now().nanoseconds * 1e-9
             dt = min(now - self.last_walk_time, 0.5) if self.last_walk_time is not None else 0.0
             x, y, yaw, flag = limit_walk(self.last_walk, (x, y, yaw), self.walk_rate, dt)
+            if status == 'MOVING' and self.imu_guard.shaky:
+                # 몸이 크게 흔들림: 걷기는 멈추지 않고(flag 1) 제자리걸음. 다시 걸을 때 0부터 천천히 올라감
+                x, y, yaw, flag = 0.0, 0.0, 0.0, 1.0
+                self.smoother.reset()
             self.last_walk, self.last_walk_time = (x, y, yaw), now
             self.walk_pub.publish(Master2IkMsg(x_length=x, y_length=y, yaw=yaw, flag=flag))
         else:
@@ -687,6 +708,8 @@ class NavigationNode(Node):
         #   돌기/걷기: 이번에 보행으로 보낸 값 기준 (yaw 있으면 돌기, x·y 있으면 걷기)
         x, y, yaw = self.last_walk
         mode = '돌기' if yaw != 0.0 else ('걷기' if (x != 0.0 or y != 0.0) else '정지')
+        if self.last_status == 'MOVING' and self.imu_guard.shaky:
+            mode = '흔들림 제자리'
         deg = '-' if self.angle is None else f'{abs(math.degrees(self.angle)):.0f}도'
         m = self.make_marker('turn_info', 0, Marker.TEXT_VIEW_FACING, 1.0, 1.0, 1.0)
         m.text = f'틀어짐 {deg}   {mode}'
